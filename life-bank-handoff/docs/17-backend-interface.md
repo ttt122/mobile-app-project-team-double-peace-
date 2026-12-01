@@ -1,0 +1,239 @@
+# 17. バックエンド接続仕様（Phase 1–3）
+
+対象は外側の `mobile/`。フロントエンドからは `mobile/src/services/life-bank.ts` の `LifeBankService` を入口とし、開いたサービスインスタンスを画面間・バックグラウンド復帰時にも再利用する。既存のネイティブ側 `openLifeBank()` は DB を開いてサービスを返し、Web 側の同名関数は `null` を返す。タイマーのモーダル、表示更新、入金演出、モード選択と最終6タブ構成はフロントエンド担当範囲。
+
+## 1. 初期化とエラー
+
+```ts
+// mobile/src/services/life-bank.ts
+createLifeBankService(
+  database: Pick<SQLiteDatabase, 'withExclusiveTransactionAsync'>,
+  clock?: () => Date,
+): LifeBankService
+
+// mobile/src/data/database.native.ts
+getLifeBankDatabase(): Promise<SQLiteDatabase>
+
+// mobile/src/data/schema.ts
+migrateDatabase(db: SQLiteDatabase): Promise<void>
+```
+
+- `getLifeBankDatabase()` は `life-bank.db` を開き、マイグレーション済み接続をキャッシュする。失敗時は reject し、次回に再試行する。独自の DB を渡す場合は先に `migrateDatabase` を実行する。マイグレーションは WAL を設定し、`user_version=0` に6テーブルを作成する。`1` は適用済みとして扱い、他のバージョンは `Error` で reject する。
+- `clock` の既定値は `() => new Date()`。日時フィールドは Unix epoch ミリ秒、日付文字列は端末ローカル時刻の `YYYY-MM-DD`。サービスへの操作はインスタンス内で順に実行される。DB 処理は SQLite の排他トランザクションで行い、失敗時はロールバックして元のエラーで reject する。
+- 入力エラーは `LifeBankInputError extends Error`。`FocusTimerError extends LifeBankInputError` は下記の `code` で分岐できる。`message` は `code` と同じで、画面文言はフロントエンドで決める。戻り値の `null` や `false` は該当メソッドの通常結果。
+
+## 2. アプリ向けサービス
+
+```ts
+type ProfileInput = { name: string; abilityNote: string; dailyMinutes: string };
+type GoalInput = { title: string; category: string; deadline: string };
+type QuestInput = { title: string; minutes: string; reward: string; goalId: number | null };
+type GoalProgress = { total: number; done: number; earned: number; percent: number };
+type Deposit = { amount: number; title: string };
+
+type LifeBankState = {
+  date: string;
+  profile: Profile | Pick<Profile, 'name' | 'abilityNote' | 'dailyMinutes'>;
+  goals: (Goal & { progress: GoalProgress })[];
+  quests: Quest[];
+  energyMode: EnergyMode;
+  wallet: LedgerTotals;
+  history: WalletTransaction[];
+  todayIncome: number;
+  completedToday: number;
+};
+```
+
+| 呼び出し | 成功時・入力エラー |
+|---|---|
+| `load(): Promise<LifeBankState>` | 現在モードで当日分のない active 目標に生成し、最新状態を返す。プロフィール未保存時は `name=''`、`abilityNote=''`、`dailyMinutes=60`。目標は全状態、クエストは当日分のみ、それぞれ ID 昇順。目標進捗は全日付の `done/total`、達成報酬合計と整数%（四捨五入）。履歴は新しい順に最大200件。残高は台帳全件の合計。当日収入は正の取引、達成件数は `completedAt` を当日ローカル時刻で集計。 |
+| `saveProfile(input: ProfileInput): Promise<void>` | 表示名40文字以内・能力メモ200文字以内（前後の空白を除く前に長さを確認し、保存時に trim）。利用可能分は `5..600` の整数文字列。範囲外は `LifeBankInputError`。既存の目標分解とクエストは保持。 |
+| `createGoal(input: GoalInput): Promise<number>` | active 目標と初回バッチを同一トランザクションで作成し、目標 ID を返す。タイトルは trim 後1〜80文字。期限は trim 後に空文字または実在する `YYYY-MM-DD`。無効なら `LifeBankInputError`。未知カテゴリは `その他`。保存済みプロフィールの能力メモを分解 JSON に記録。 |
+| `setGoalStatus(id: number, status: GoalStatus): Promise<void>` | 状態を変更する。該当 ID がなければ変更なし。再生成は後続操作の規則に従う。 |
+| `removeGoal(id: number): Promise<void>` | 目標と紐づく全クエストを削除し、台帳を維持する。該当 ID がなければ変更なし。 |
+| `createQuest(input: QuestInput): Promise<void>` | 当日クエストを `todo`、`kind='normal'`、`energy='any'` で作成する。タイトルは trim 後に必須、所要分 `1..480`・報酬 `10..100000` は整数文字列。`goalId` は `null` か実在する目標 ID。違反は `LifeBankInputError`。文字列の数値は前後の空白を許す。 |
+| `startQuest(id: number): Promise<void>` | `todo` を `active` にする。それ以外・未存在なら変更なし。 |
+| `skipQuest(id: number): Promise<void>` | `todo` / `active` を `skipped` にする。それ以外・未存在なら変更なし。台帳取引は発生しない。 |
+| `completeQuest(id: number): Promise<Deposit \| null>` | 即時達成。`todo` / `active` を `done` にし、報酬を入金する。新規入金時のみ `{amount,title}` を返す。未存在・終端状態・既存の台帳参照キーは `null`。入金と状態変更は同一トランザクション。`refKey` は `quest:{id}:complete`。 |
+| `setEnergyMode(mode: EnergyMode): Promise<void>` | 当日クエストのある目標はスキップし、残りの active 目標にモードに応じたバッチを追加。成功後にインスタンスのモードを更新。型外の値は `LifeBankInputError`。 |
+| `addTasks(): Promise<void>` | active 目標ごとに現在モードの新バッチを追加。既存行は維持し、1日の上限なし。 |
+
+### エネルギーモード
+
+`EnergyMode = 'low' | 'normal' | 'high' | 'focus' | 'rest'`。サービス初期値は `normal`。選択はサービスのメモリに保持し、`load`、`createGoal`、`addTasks` でも使用する。新規インスタンスでは初期値に戻り、保存済みクエストは残る。
+
+- `low` は `energy='low'` のプールを使う。個々の時間は正本の固定値に従う。
+- `normal` は45分未満で `high` を除外し、45分以上は全プールを使う。
+- `high` と `focus` は同一の `high | normal` プールを使う。選定結果に `micro` がなければ、カテゴリ最初の `micro` をプール外から差し込むことがある。
+- 上記4モードは1バッチ最大4件、予算 `max(10, dailyMinutes)`。差し込み時は必要に応じて末尾を外し、件数と予算を守る。日次シフトは `YYYYMMDD % 7` に、通常・追加生成では目標 ID、強制追加ではさらに既存件数を加える。目標作成直後のバッチに目標 ID は加えない。
+- `rest` は各対象目標に固定2件（10分/¥50、3分/¥30）を追加する。選定予算・シフトを適用しない。両方とも `kind='micro'`、`energy='low'`。内容は `plans.json` の `nonPlansTemplates.rest` を使う。U-8 のタイトル分割は Web 実画面で未確認。
+
+## 3. タイマーと2分スタート
+
+```ts
+type TimerCompletion = 'full' | 'two-minute';
+type FocusTimerSnapshot = {
+  id: symbol;
+  questId: number;
+  status: 'running' | 'paused' | 'elapsed';
+  totalSeconds: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  canComplete: boolean;
+  canCompleteTwoMinute: boolean;
+};
+```
+
+| 呼び出し | 成功時・入力エラー |
+|---|---|
+| `startFocusTimer(questId: number): Promise<FocusTimerSnapshot>` | その場で `running`、経過0秒として開始し、クエスト状態は維持する。セッションが既にあれば `timer-open`。クエスト未存在・終端状態・所要分が正の安全な整数でない場合は `quest-ineligible`。 |
+| `getFocusTimer(): Promise<FocusTimerSnapshot \| null>` | 現在のセッションのスナップショット、なければ `null`。 |
+| `pauseFocusTimer(id: symbol): Promise<FocusTimerSnapshot \| null>` | 現時点までの経過を保持して一時停止。同じ操作の再実行と終了済みカウントダウンは現状態を返す。ID 不一致やセッションなしは `null`。 |
+| `resumeFocusTimer(id: symbol): Promise<FocusTimerSnapshot \| null>` | 停止中の経過を除き、保持した秒数から再開。同じ操作の再実行と終了済みカウントダウンは現状態を返す。ID 不一致やセッションなしは `null`。 |
+| `discardFocusTimer(id: symbol): Promise<boolean>` | 一致するセッションを破棄して `true`。ID 不一致やセッションなしは `false`。クエスト、台帳は変更しない。行経路で作成済みの派生行は残る。 |
+| `startTwoMinute(questId: number): Promise<Quest>` | 行の2分経路。元が `todo` / `active`、3分以上の整数分クエスト、`kind !== 'start2'` のとき派生行を取得または作成。判定は `minutes > 2`。条件外・未存在は `quest-ineligible`。戻った派生行の `id` で `startFocusTimer` を呼ぶ。 |
+| `completeFocusTimer(id: symbol, completion?: TimerCompletion): Promise<Deposit \| null>` | `full`（既定）は `canComplete` が真になったら対象クエストを達成。`two-minute` は `canCompleteTwoMinute` が真になったら派生行のみを達成する。時間不足・経路不適合は `timer-ineligible`。ID 不一致、既に破棄・消費済み、元クエストが削除・終端状態、または入金済みの派生行では `null`。正常応答で一致するセッションは消費される。DB エラーではセッションを維持するため再試行できる。 |
+
+- タイマーは1インスタンスにつき1件、メモリのみ。`id` はそのまま保持して渡す `symbol`。経過秒は切り捨て、残秒は切り上げ、合計は `quest.minutes × 60`。残り0秒で `status='elapsed'` になり、`canComplete=true`。経過を読むだけでは入金は発生しない。
+- 元クエストが2分超かつ `start2` 以外の場合、120秒に達すると `canCompleteTwoMinute=true`。このオプションを表示するかはフロントエンドの状態。元タイマーの合計は維持する。条件を満たした時点で一時停止していても達成できる。
+- 派生行は `title='2分スタート:{元タイトル}'`、`kind='start2'`、`minutes=2`、`reward=30`、`energy='any'`、`detail=''`。元の `goalId`・`skill` を引き継ぎ、`targetKm=null`、作成日の `todo` 行になる。同じ `kind` とタイトルの既存行は日付・目標・状態を問わず最小 ID を再利用する。過去行は今日の `load().quests` に含まれないので、行経路は `startTwoMinute` の戻り値を使う。返った行が `done` / `skipped` ならタイマーを開けない。
+- 接続例。通常経路は `startFocusTimer(quest.id)` → `getFocusTimer()` → `completeFocusTimer(id)`。行の2分経路は `startTwoMinute(quest.id)` → `startFocusTimer(derived.id)` → `completeFocusTimer(id)`。タイマー内の2分経路は通常タイマーの同じ `id` で `completeFocusTimer(id, 'two-minute')`。行とタイマー内で同じ既存派生行が選ばれた場合、台帳は1回だけ¥30を記録する。
+- **既知の問題 #12**。定期コールバックを前提にせず、稼働中の時刻差を次の呼び出しで反映する。注入時計で、日付跨ぎと読み取りがない間の経過、停止中の除外、逆方向の時刻変更で経過が減らないことを検証した。前方向の端末時計変更は経過時間として扱う。フォアグラウンド復帰時に `getFocusTimer()` を呼ぶ。プロセス終了やインスタンス再生成ではセッションが消える。iOS / Android のライフサイクルイベント、モーダル、描画更新、復帰時の表示と操作は接続後の端末検証項目。
+
+## 4. 分解・選定・日付の補助関数
+
+```ts
+// mobile/src/services/plans.ts
+const goalCategories: readonly ['技術・キャリア', '英語・語学', '健康・運動', '学習・資格', '創作・副業', 'その他'];
+type QuestTemplate = Pick<Quest, 'title' | 'detail' | 'skill' | 'minutes' | 'reward' | 'kind' | 'energy'>;
+type Plan = {
+  domains: readonly string[];
+  longTerm: string; midTerm: string; shortTerm: string; monthly: string; weekly: string;
+  quests: readonly QuestTemplate[];
+};
+resolveCategory(category: string): GoalCategory
+getPlan(category: GoalCategory): Plan
+buildBreakdown(title: string, category: GoalCategory, abilityNote: string): Breakdown
+pickQuests(category: GoalCategory, dailyMinutes: number, shift: number, mode?: EnergyMode): QuestTemplate[]
+nextAction(quests: readonly Quest[]): Quest | undefined
+
+// mobile/src/services/date.ts
+localDate(date?: Date): string
+dateIndex(date: string): number
+```
+
+`resolveCategory` は完全一致または `その他`。`getPlan` は正本データの参照を返すので読み取り専用として扱う。`buildBreakdown` は10段階と5スキルを返し、`abilityNote` は保存用、`generatedBy` は `自動生成`。`pickQuests` の `shift` は非負整数、`dailyMinutes` は有効な分数、既定モードは `normal`。`nextAction` は `todo` / `active` のみから `micro/start2` → `normal` → `health/rest`、同順位なら短い順、同分なら入力順で先頭を返す。候補がなければ `undefined`。`localDate` の既定値は現在日時。`dateIndex` は `YYYY-MM-DD` のハイフンを除いた数値の7剰余。これら同期関数は型・指定形式の入力を前提とし、型外の値に対する入力エラー契約を持たない。
+
+## 5. データ型とリポジトリ
+
+型の定義元は `mobile/src/data/models.ts`。`*At` は epoch ミリ秒、金額は整数の架空資産。
+
+```ts
+type GoalCategory = typeof goalCategories[number];
+type GoalStatus = 'active' | 'done' | 'archived';
+type QuestKind = 'normal' | 'micro' | 'start2' | 'health' | 'rest';
+type QuestEnergy = 'low' | 'normal' | 'high' | 'any';
+type QuestStatus = 'todo' | 'active' | 'done' | 'skipped';
+type Profile = { id: 1; name: string; abilityNote: string; dailyMinutes: number; createdAt: number };
+type Goal = {
+  id: number; title: string; category: GoalCategory; deadline: string; status: GoalStatus;
+  breakdown: string; createdAt: number;
+};
+type Breakdown = {
+  levels: { level: number; label: string; text: string }[];
+  skills: { name: string; order: number; requires: string | null }[];
+  abilityNote: string; generatedBy: string;
+};
+type Quest = {
+  id: number; goalId: number | null; title: string; detail: string; skill: string;
+  minutes: number; reward: number; kind: QuestKind; energy: QuestEnergy; targetKm: number | null;
+  status: QuestStatus; questDate: string; createdAt: number; completedAt: number | null;
+};
+type WalletTransaction = {
+  id: number; refKey: string; type: 'deposit' | 'purchase'; amount: number;
+  label: string; category: string; createdAt: number;
+};
+type LedgerTotals = { balance: number; totalEarned: number; totalSpent: number };
+type Purchase = { id: number; itemKey: string; name: string; price: number; createdAt: number };
+type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simDate: string; updatedAt: number };
+```
+
+`Goal.breakdown` は `Breakdown` の JSON 文字列。新規生成では最初の `requires` は空文字で、型上は旧データの `null` も扱う。`purchases` と `health` は基盤の読み取りのみ提供する。
+
+`createRepositories(db: Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>)` は次のオブジェクトを返す。`RunResult` は `SQLiteRunResult`（`changes`, `lastInsertRowId`）。リポジトリはアプリ入力検証や複数操作のトランザクションを行わず、SQL エラーは reject する。フロントエンドの書き込みは §2–3 のサービスを使う。
+
+| グループ | メソッドと戻り値 |
+|---|---|
+| `profile` | `get(): Promise<Profile \| null>`、`save(input: Pick<Profile, 'name' \| 'abilityNote' \| 'dailyMinutes'>): Promise<RunResult>`（ID 1 の upsert）。 |
+| `goals` | `list(): Promise<Goal[]>`（ID 順）、`find(id: number): Promise<Goal \| null>`、`create(input: Omit<Goal, 'id' \| 'status'>): Promise<RunResult>`（既定 active）、`setStatus(id: number, status: GoalStatus): Promise<RunResult>`、`remove(id: number): Promise<RunResult>`（目標行のみ）。 |
+| `quests` | `listForDate(date: string): Promise<Quest[]>`（ID 順）、`find(id: number): Promise<Quest \| null>`、`findTwoMinute(title: string): Promise<Quest \| null>`（派生種別とタイトル一致の最小 ID）、`create(input: Omit<Quest, 'id' \| 'status' \| 'completedAt' \| 'targetKm'> & { targetKm?: number \| null }): Promise<RunResult>`（todo、既定 `targetKm=null`）、`setStatus(id: number, status: QuestStatus, completedAt?: number \| null): Promise<RunResult>`（時刻省略時 `null`）、`removeForGoal(id: number): Promise<RunResult>`、`getProgress(): Promise<{goalId: number; total: number; done: number; earned: number}[]>`（目標ごとに全日付）、`countCompletedBetween(start: number, end: number): Promise<number>`（`[start,end)`）。 |
+| `transactions` | `append(input: Omit<WalletTransaction, 'id' \| 'category'> & { category?: string }): Promise<boolean>`（カテゴリ既定 `''`、一意キー衝突は `false`）、`listRecent(): Promise<WalletTransaction[]>`（作成日時・ID とも降順、最大200件）、`getTotals(): Promise<LedgerTotals>`（全台帳、支出合計は正の値。SQLite が集計行を返さない場合 `Error`）、`incomeBetween(start: number, end: number): Promise<number>`（`[start,end)` の正の金額のみ）。 |
+| `purchases` | `list(): Promise<Purchase[]>`（ID 順）。 |
+| `health` | `get(): Promise<HealthSim \| null>`（ID 1）。 |
+
+## 6. Phase 1–2 フロントエンドとの接点
+
+- `mobile/src/features/life-bank/service.native.ts` と `service.ts` はネイティブ・Web の初期化境界。`state.tsx` はサービス、状態型、入力エラー、即時達成の戻り値を使用し、アプリの復帰時にも `load()` を呼ぶ。
+- `mobile/src/app/_layout.tsx` は `mobile/src/data/database-gate.native.tsx` / `database-gate.tsx` と Provider を起動する。`index.tsx` は `nextAction`、`more.tsx` はドメイン型・`goalCategories` を直接参照する。`quests.tsx`、`bank.tsx` は Provider の状態と操作を使用し、`mobile/src/features/life-bank/quest-row.tsx` は `Quest` 型を使う。
+
+## 7. 旧サンプルと `plans.json` の照合
+
+旧サンプルは観測例・報酬概要。テンプレートの文言、全項目、ローテーション順は転記された `samples/plans.json` を使用する。
+
+1. `goals.json` の技術・キャリア分解。LEVEL 1 の `「…」` → `『…』`、LEVEL 5 の `慣れ毎日` → `慣れ、毎日`、LEVEL 6 の `終えミニ` → `終え、ミニ`、LEVEL 7 の `学習し週末` → `学習し、週末`、LEVEL 10 の `VS Codeを眺める` → `VS Codeを開いて昨日のコードを眺める`。先頭スキルの `requires: null` → `''`。LEVEL 2–4 と8–9の生成文、技術カテゴリの5スキルの順は一致。LEVEL 8–9 の正本マッピングの括弧は注記。旧例が持つ具体的な目標・プロフィールはサンプル投入用データ。
+2. `quests.json` の技術・キャリア8件。旧配列の1始まりの番号で正本順は `1,4,2,8,7,5,6,3`。タイトルが変わったのは旧1（VS Codeを開く）、2（コードを1行書いて実行）、4（プログラミング問題）、6（技術英語の単語）、7（GitHubにコードを投稿）、8（30分間アプリ開発）の6件。旧2・3の `kind` は `normal` → `micro`。旧4の `skill` は `開発実践` → `プログラミング基礎`。旧8件の `minutes` と `reward` は対応先と一致し、旧テンプレートの省略項目 `detail`・`energy` が正本に揃う。`questInstanceExample` の旧タイトル・`detail=''`・`energy='any'` は保存行の例であり、同じ開始テンプレートの正本は完全なタイトル・詳細・`energy='low'` を持つ。
+3. `reward-rules.json` の全6カテゴリ。タイトルは略称を含む（金額表の `模試60分` → `模擬試験を1回分解く` など）。同じタスクで対応させると次の順になる。`null` は旧資料で未記載だった分数で、右列は旧配列順での正本値。
+
+   | カテゴリ | 正本順（旧行番号） | 旧 `null` の分数を補完 |
+   |---|---|---|
+   | 技術・キャリア | 1,4,2,8,7,5,6,3 | なし |
+   | 英語・語学 | 1,2,3,4,5,6 | 1→2分、2→10分 |
+   | 健康・運動 | 1,4,2,3,6,5 | 1→2分、5→5分、6→5分 |
+   | 学習・資格 | 1,2,5,3,6,4,7 | 1→2分、2→5分、3→10分、4→10分、5→15分 |
+   | 創作・副業 | 1,3,6,4,2,5 | 1→2分、2→5分、4→15分、5→10分 |
+   | その他 | 1,2,5,6,3,4 | 1→2分、4→5分 |
+
+   旧資料記載済みの分数と固定額は一致（39件、模試60分/¥3,000を含む）。旧金額表にない `detail`、`skill`、`kind`、`energy` と、技術・キャリア以外の LEVEL 3〜7・スキル分野は正本を参照する。
+4. `quests.json` の休息行は PLANS の39件とは別。旧1件目は全角コロン直後に空白があり、正本は空白なし。旧2件目は `kind` が省略され、正本は `micro`。旧両行で省略された `detail`・`energy` も正本にある。旧ヘルス例の `1km走る` は保存行の例で、正本の別経路メモは `ランニング {km}km（ヘルス疑似連携）`。ヘルス疑似作成は後続フェーズ。
+5. `plans.json` の `nonPlansTemplates.start2.rule` は元タイトルとの対応を要約する。実際の派生タイトルと再利用キーは ANALYSIS 第8節と旧報酬ルールにもある `2分スタート:{元タイトル}` を使う。カスタムクエストの入力量・報酬範囲は同じ。ヘルス入力例と台帳サンプルは別のデータを示しており、カテゴリのテンプレートとは照合しない。
+
+### 旧金額表と正本で異なるタイトル（正本順）
+
+| カテゴリ | `reward-rules.json` | `plans.json` |
+|---|---|---|
+| 技術・キャリア | VS Codeを眺める | VS Codeを開いて昨日のコードを眺める |
+| 技術・キャリア | 問題を1問解く | プログラミング問題を1問解く |
+| 技術・キャリア | コードを1行書く | コードを1行書いて実行する |
+| 技術・キャリア | 30分開発する | 30分間アプリ開発を行う |
+| 技術・キャリア | GitHubに投稿する | GitHubにコードを投稿する |
+| 技術・キャリア | 技術英語を10語覚える | 技術英語の単語を10個覚える |
+| 英語・語学 | アプリを開く | 英単語アプリを開く |
+| 英語・語学 | 単語を10個覚える | 英単語を10個覚える |
+| 英語・語学 | 音声を5分聞く | 英語の音声を5分聞く |
+| 英語・語学 | 音読10分 | 音読を10分行う |
+| 英語・語学 | 記事15分 | 英語の記事を1本読む |
+| 英語・語学 | 模試30分 | 模擬問題を1セット解く |
+| 健康・運動 | 靴を履く | 運動靴を履いて外に出る |
+| 健康・運動 | ウォーク10分 | 10分ウォーキングする |
+| 健康・運動 | ストレッチ5分 | ストレッチを5分行う |
+| 健康・運動 | スクワット3分 | スクワットを10回行う |
+| 健康・運動 | ラン0.5km | ランニング 0.5km |
+| 健康・運動 | 睡眠準備 | 就寝時刻を記録して早く寝る準備をする |
+| 学習・資格 | 机を片付ける | 机を片付けて学習環境を整える |
+| 学習・資格 | 問題5問 | 問題を5問解く |
+| 学習・資格 | 単語 | 単語・用語を10個覚える |
+| 学習・資格 | 30分勉強 | 30分間勉強する |
+| 学習・資格 | 復習 | 昨日の間違いを復習する |
+| 学習・資格 | 模試60分 | 模擬試験を1回分解く |
+| 創作・副業 | ネタをメモする | ネタを1つメモする |
+| 創作・副業 | ツール10分 | 制作ツールを10分触る |
+| 創作・副業 | 30分制作 | 30分間制作に集中する |
+| 創作・副業 | 下書き | 下書きを1つ進める |
+| 創作・副業 | 反応データを見る | 過去の反応データを眺めて学びを1行書く |
+| 創作・副業 | 公開する | 作品を1つ公開する |
+| その他 | 開く | 目標に関する道具・資料を開く |
+| その他 | 5分 | 5分だけ取り組む |
+| その他 | 15分 | 15分間取り組む |
+| その他 | 30分 | 30分間取り組む |
+| その他 | 学びを1行書く | 今日の学びを1行書く |
+| その他 | 次の一歩を決める | 次の小さな一歩を決める |

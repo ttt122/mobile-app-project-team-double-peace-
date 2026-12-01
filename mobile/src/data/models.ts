@@ -35,6 +35,7 @@ export interface Breakdown {
 
 export type QuestKind = 'normal' | 'micro' | 'start2' | 'health' | 'rest';
 export type QuestEnergy = 'low' | 'normal' | 'high' | 'any';
+export type EnergyMode = 'low' | 'normal' | 'high' | 'focus' | 'rest';
 export type QuestStatus = 'todo' | 'active' | 'done' | 'skipped';
 
 export interface Quest {

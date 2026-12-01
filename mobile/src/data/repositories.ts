@@ -46,6 +46,9 @@ export function createRepositories(db: QueryConnection) {
         date,
       ),
       find: (id: number) => db.getFirstAsync<Quest>(`SELECT ${questColumns} FROM quests WHERE id = ?`, id),
+      findTwoMinute: (title: string) => db.getFirstAsync<Quest>(
+        `SELECT ${questColumns} FROM quests WHERE kind = 'start2' AND title = ? ORDER BY id LIMIT 1`, title,
+      ),
       create: ({ goalId, title, detail, skill, minutes, reward, kind, energy, targetKm = null, questDate, createdAt }: NewQuest) =>
         db.runAsync(
           `INSERT INTO quests (goal_id, title, detail, skill, minutes, reward, kind, energy, target_km, quest_date, created_at)

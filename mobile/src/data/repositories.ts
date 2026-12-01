@@ -1,9 +1,12 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import type { Goal, HealthSim, LedgerTotals, Profile, Purchase, Quest, WalletTransaction } from './models';
+import type { Goal, GoalStatus, HealthSim, LedgerTotals, Profile, Purchase, Quest, QuestStatus, WalletTransaction } from './models';
 
 type QueryConnection = Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>;
 type NewTransaction = Omit<WalletTransaction, 'id' | 'category'> & { category?: string };
+type NewQuest = Omit<Quest, 'id' | 'status' | 'completedAt' | 'targetKm'> & { targetKm?: number | null };
+const questColumns = `id, goal_id AS goalId, title, detail, skill, minutes, reward, kind, energy,
+  target_km AS targetKm, status, quest_date AS questDate, created_at AS createdAt, completed_at AS completedAt`;
 
 export function createRepositories(db: QueryConnection) {
   return {
@@ -13,20 +16,57 @@ export function createRepositories(db: QueryConnection) {
                 created_at AS createdAt
          FROM profile WHERE id = 1`,
       ),
+      save: ({ name, abilityNote, dailyMinutes }: Pick<Profile, 'name' | 'abilityNote' | 'dailyMinutes'>) =>
+        db.runAsync(
+          `INSERT INTO profile (id, name, ability_note, daily_minutes) VALUES (1, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET name = excluded.name, ability_note = excluded.ability_note,
+             daily_minutes = excluded.daily_minutes`,
+          name, abilityNote, dailyMinutes,
+        ),
     },
     goals: {
       list: () => db.getAllAsync<Goal>(
         'SELECT id, title, category, deadline, status, breakdown, created_at AS createdAt FROM goals ORDER BY id',
       ),
+      find: (id: number) => db.getFirstAsync<Goal>(
+        'SELECT id, title, category, deadline, status, breakdown, created_at AS createdAt FROM goals WHERE id = ?', id,
+      ),
+      create: ({ title, category, deadline, breakdown, createdAt }: Omit<Goal, 'id' | 'status'>) =>
+        db.runAsync(
+          'INSERT INTO goals (title, category, deadline, breakdown, created_at) VALUES (?, ?, ?, ?, ?)',
+          title, category, deadline, breakdown, createdAt,
+        ),
+      setStatus: (id: number, status: GoalStatus) =>
+        db.runAsync('UPDATE goals SET status = ? WHERE id = ?', status, id),
+      remove: (id: number) => db.runAsync('DELETE FROM goals WHERE id = ?', id),
     },
     quests: {
       listForDate: (date: string) => db.getAllAsync<Quest>(
-        `SELECT id, goal_id AS goalId, title, detail, skill, minutes, reward, kind, energy,
-                target_km AS targetKm, status, quest_date AS questDate, created_at AS createdAt,
-                completed_at AS completedAt
-         FROM quests WHERE quest_date = ? ORDER BY id`,
+        `SELECT ${questColumns} FROM quests WHERE quest_date = ? ORDER BY id`,
         date,
       ),
+      find: (id: number) => db.getFirstAsync<Quest>(`SELECT ${questColumns} FROM quests WHERE id = ?`, id),
+      create: ({ goalId, title, detail, skill, minutes, reward, kind, energy, targetKm = null, questDate, createdAt }: NewQuest) =>
+        db.runAsync(
+          `INSERT INTO quests (goal_id, title, detail, skill, minutes, reward, kind, energy, target_km, quest_date, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          goalId, title, detail, skill, minutes, reward, kind, energy, targetKm, questDate, createdAt,
+        ),
+      setStatus: (id: number, status: QuestStatus, completedAt: number | null = null) =>
+        db.runAsync('UPDATE quests SET status = ?, completed_at = ? WHERE id = ?', status, completedAt, id),
+      removeForGoal: (id: number) => db.runAsync('DELETE FROM quests WHERE goal_id = ?', id),
+      getProgress: () => db.getAllAsync<{ goalId: number; total: number; done: number; earned: number }>(
+        `SELECT goal_id AS goalId, COUNT(*) AS total, SUM(status = 'done') AS done,
+                SUM(CASE WHEN status = 'done' THEN reward ELSE 0 END) AS earned
+         FROM quests WHERE goal_id IS NOT NULL GROUP BY goal_id`,
+      ),
+      countCompletedBetween: async (start: number, end: number) => {
+        const row = await db.getFirstAsync<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM quests WHERE status = 'done' AND completed_at >= ? AND completed_at < ?",
+          start, end,
+        );
+        return row?.count ?? 0;
+      },
     },
     transactions: {
       async append({ refKey, type, amount, label, category = '', createdAt }: NewTransaction): Promise<boolean> {
@@ -47,6 +87,13 @@ export function createRepositories(db: QueryConnection) {
         `SELECT id, ref_key AS refKey, type, amount, label, category, created_at AS createdAt
          FROM transactions ORDER BY created_at DESC, id DESC LIMIT 200`,
       ),
+      incomeBetween: async (start: number, end: number) => {
+        const row = await db.getFirstAsync<{ income: number }>(
+          'SELECT COALESCE(SUM(amount), 0) AS income FROM transactions WHERE amount > 0 AND created_at >= ? AND created_at < ?',
+          start, end,
+        );
+        return row?.income ?? 0;
+      },
       async getTotals(): Promise<LedgerTotals> {
         const totals = await db.getFirstAsync<LedgerTotals>(
           `SELECT COALESCE(SUM(amount), 0) AS balance,

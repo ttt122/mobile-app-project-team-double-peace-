@@ -1,51 +1,103 @@
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
-import { QuestRow } from '@/features/life-bank/quest-row';
-import { useLifeBank } from '@/features/life-bank/state';
-import { Action, Card, Copy, Field, Page, SectionTitle, styles } from '@/features/life-bank/ui';
+import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
+import { Card, Field, Action as Choice, styles as form } from '@/features/life-bank/ui';
+import { Action, Ring, type ToastMessage } from '@/life-bank/interactions';
+import { points, type Overview } from '@/life-bank/overview';
+import { Empty, Page, SectionHeader } from '@/life-bank/page';
+import { QuestDetails, QuestList } from '@/life-bank/quests';
+import { useLifeBank } from '@/life-bank/session';
+import { corner, gap, palette, typography } from '@/life-bank/theme';
 
 export default function QuestsScreen() {
-  const { state, run, busy } = useLifeBank();
+  const { overview, demo } = useLifeBank();
+  const { busy, run } = useLifeBankProvider();
+  const { quest: questParam } = useLocalSearchParams<{ quest?: string }>();
+  const [selected, setSelected] = useState<number>();
   const [showForm, setShowForm] = useState(false);
+  const [message, setMessage] = useState<ToastMessage | null>(null);
+  const quests = overview?.quests ?? [];
+  const pending = quests.filter(quest => quest.status === 'todo' || quest.status === 'active');
+  const completed = quests.filter(quest => quest.status === 'done');
+  const skipped = quests.filter(quest => quest.status === 'skipped');
+  const current = quests.find(quest => quest.id === (selected ?? Number(questParam)));
+
+  function closeDetails() {
+    if (questParam) router.setParams({ quest: '' });
+    setSelected(undefined);
+  }
+
+  return (
+    <>
+      <Page title="クエスト" notice={{ message: current ? null : message, onDismiss: () => setMessage(null) }}>
+        <View style={styles.summary}>
+          <View style={styles.copy}>
+            <Text style={typography.section}>今日の進捗</Text>
+            <Text style={typography.muted}>{completed.length}件 達成・{pending.length}件 残り</Text>
+          </View>
+          <Ring total={pending.length + completed.length} count={completed.length} size={68} />
+        </View>
+        {quests.length === 0 && <Empty title="今日のクエストはありません" icon="quests" />}
+        {pending.length > 0 && <View style={styles.section}>
+          <SectionHeader title="取り組むクエスト" />
+          <QuestList quests={pending} onSelect={quest => setSelected(quest.id)} />
+        </View>}
+        {completed.length > 0 && <View style={styles.section}>
+          <SectionHeader title="達成済み" />
+          <QuestList quests={completed} onSelect={quest => setSelected(quest.id)} />
+        </View>}
+        {skipped.length > 0 && <View style={styles.section}>
+          <SectionHeader title="スキップ済み" />
+          <QuestList quests={skipped} onSelect={quest => setSelected(quest.id)} />
+        </View>}
+        {!demo && overview && <View style={styles.section}>
+          <Action label="タスクを追加" kind="primary" disabled={busy || !overview.goals.some(goal => goal.status === 'active')}
+            onPress={() => { void run(api => api.addTasks()); }} />
+          <Action label={showForm ? 'カスタムタスクを閉じる' : 'カスタムタスクを追加'} onPress={() => setShowForm(!showForm)} />
+          {showForm && <CustomQuestForm goals={overview.goals} onSuccess={() => setShowForm(false)} />}
+        </View>}
+      </Page>
+      {current && <QuestDetails key={`${demo}-${current.id}`} quest={current} onClose={closeDetails} onAwarded={amount => {
+        setMessage({
+          label: `+${points.format(amount)} pt を獲得`,
+          detail: demo ? 'サンプル通帳に反映しました。' : '通帳に反映しました。',
+        });
+      }} />}
+    </>
+  );
+}
+
+function CustomQuestForm({ goals, onSuccess }: { goals: Overview['goals']; onSuccess: () => void }) {
+  const { busy, run } = useLifeBankProvider();
   const [title, setTitle] = useState('');
   const [minutes, setMinutes] = useState('');
   const [reward, setReward] = useState('');
   const [goalId, setGoalId] = useState<number | null>(null);
-  if (!state) return null;
 
   return (
-    <Page>
-      <SectionTitle>クエスト</SectionTitle>
-      <Copy variant="sm" muted>通常 ・ 今日のクエスト {state.quests.length}件</Copy>
-      {state.quests.length === 0 && <Card><Copy muted>今日のクエストはまだありません。</Copy></Card>}
-      {state.quests.map((quest) => (
-        <QuestRow key={quest.id} quest={quest} goalTitle={state.goals.find((goal) => goal.id === quest.goalId)?.title} />
-      ))}
-      <Action label="＋ タスクを追加（1日の上限なし）" tone="gold" disabled={busy || !state.goals.some(({ status }) => status === 'active')}
-        onPress={() => { void run((api) => api.addTasks()); }} />
-      <Action label={showForm ? 'カスタムタスクを閉じる' : 'カスタムタスクを追加'} tone="outline" onPress={() => setShowForm(!showForm)} />
-      {showForm && (
-        <Card>
-          <Field label="タスク名" value={title} onChangeText={setTitle} />
-          <Field label="所要時間（分）" value={minutes} onChangeText={setMinutes} keyboardType="number-pad" />
-          <Field label="獲得額（円）" value={reward} onChangeText={setReward} keyboardType="number-pad" />
-          <Copy variant="sm" style={styles.bold}>目標</Copy>
-          <View style={styles.row}>
-            <Action label="目標なし" compact selected={goalId === null} tone={goalId === null ? 'soft' : 'outline'} onPress={() => setGoalId(null)} />
-            {state.goals.map((goal) => <Action key={goal.id} label={goal.title} compact selected={goalId === goal.id}
-              tone={goalId === goal.id ? 'soft' : 'outline'} onPress={() => setGoalId(goal.id)} />)}
-          </View>
-          <Action label="追加する" tone="gold" disabled={busy} onPress={() => {
-            void run((api) => api.createQuest({ title, minutes, reward, goalId }), () => {
-              setTitle('');
-              setMinutes('');
-              setReward('');
-              setShowForm(false);
-            });
-          }} />
-        </Card>
-      )}
-    </Page>
+    <Card>
+      <Field label="タスク名" value={title} onChangeText={setTitle} />
+      <Field label="所要時間（分）" value={minutes} onChangeText={setMinutes} keyboardType="number-pad" />
+      <Field label="獲得ポイント（pt）" value={reward} onChangeText={setReward} keyboardType="number-pad" />
+      <Text style={typography.strong}>目標</Text>
+      <View style={form.row}>
+        <Choice label="目標なし" compact selected={goalId === null} tone={goalId === null ? 'soft' : 'outline'} onPress={() => setGoalId(null)} />
+        {goals.map(goal => <Choice key={goal.id} label={goal.title} compact selected={goalId === goal.id}
+          tone={goalId === goal.id ? 'soft' : 'outline'} onPress={() => setGoalId(goal.id)} />)}
+      </View>
+      <Action label="追加する" kind="primary" disabled={busy} onPress={() => {
+        Keyboard.dismiss();
+        void run(api => api.createQuest({ title, minutes, reward, goalId }), onSuccess);
+      }} />
+    </Card>
   );
 }
+
+const styles = StyleSheet.create({
+  section: { gap: gap(2) },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: palette.surface, borderWidth: 1,
+    borderColor: palette.line, borderRadius: corner.panel, padding: gap(4) },
+  copy: { flex: 1, gap: gap(1) },
+});

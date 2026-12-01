@@ -1,0 +1,35 @@
+import { StyleSheet } from 'react-native';
+
+import { colors, fontSize, radius, spacing } from '@/theme/tokens';
+
+const light = colors.light;
+export const palette = {
+  background: light['surface-2'],
+  surface: light.surface,
+  platinum: light.bg,
+  line: light.border,
+  ink: light.text,
+  muted: '#605e54',
+  gold: light.gold,
+  goldInk: '#68562c',
+  goldSoft: light['gold-soft'],
+  goldLine: '#d9cfb3',
+  success: '#22634d',
+  successSoft: '#e6f0e9',
+  danger: light.danger,
+  solid: light.navy,
+  scrim: 'rgba(23, 23, 19, 0.32)',
+};
+
+export const gap = (units: number) => units * spacing.unit;
+export const corner = { panel: radius.base - gap(2), sheet: radius.sheetTop, control: gap(2) };
+export const motion = { press: 160, control: 210, page: 290, count: 620 };
+export const typography = StyleSheet.create({
+  title: { ...fontSize['3xl'], color: palette.ink, fontWeight: '700', letterSpacing: -0.7 },
+  section: { ...fontSize.lg, color: palette.ink, fontWeight: '700' },
+  body: { ...fontSize.sm, color: palette.ink },
+  strong: { ...fontSize.sm, color: palette.ink, fontWeight: '700' },
+  small: { ...fontSize.xs, color: palette.muted },
+  muted: { ...fontSize.sm, color: palette.muted },
+  number: { color: palette.ink, fontVariant: ['tabular-nums'] },
+});

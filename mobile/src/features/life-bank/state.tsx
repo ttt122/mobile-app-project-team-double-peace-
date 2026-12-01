@@ -1,0 +1,110 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { Alert, AppState } from 'react-native';
+
+import { overlay } from '@/theme/tokens';
+import { LifeBankInputError, type LifeBankService, type LifeBankState } from '@/services/life-bank';
+import { openLifeBank } from './service';
+
+type Deposit = { title: string; amount: number };
+type RunAction = <Result>(action: (service: LifeBankService) => Promise<Result>, success?: (result: Result) => void) => Promise<void>;
+
+type LifeBankContextValue = {
+  state: LifeBankState | null;
+  status: 'loading' | 'ready' | 'error' | 'web';
+  error: string | null;
+  busy: boolean;
+  toast: Deposit | null;
+  run: RunAction;
+  reload: () => void;
+  complete: (questId: number) => void;
+};
+
+const LifeBankContext = createContext<LifeBankContextValue | null>(null);
+
+export function LifeBankProvider({ children }: PropsWithChildren) {
+  const service = useRef<Promise<LifeBankService | null> | null>(null);
+  const inFlight = useRef(false);
+  const [status, setStatus] = useState<LifeBankContextValue['status']>('loading');
+  const [state, setState] = useState<LifeBankState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<Deposit | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(async () => {
+    if (inFlight.current) return;
+    try {
+      service.current ??= openLifeBank();
+      const api = await service.current;
+      if (!api) {
+        setStatus('web');
+        return;
+      }
+      setState(await api.load());
+      setError(null);
+      setStatus('ready');
+    } catch (cause) {
+      service.current = null;
+      setStatus('error');
+      setError('データを読み込めませんでした。再読み込みしてください。');
+      console.warn('LIFE BANK could not load', cause);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => { if (active) void reload(); });
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void reload();
+    });
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [reload]);
+
+  const run: RunAction = async (action, success) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const api = await service.current;
+      if (!api) return;
+      const result = await action(api);
+      success?.(result);
+      setState(await api.load());
+      setStatus('ready');
+    } catch (cause) {
+      if (cause instanceof LifeBankInputError) {
+        Alert.alert('入力を確認してください', cause.message);
+      } else {
+        console.warn('LIFE BANK action failed', cause);
+        setError('処理を確認できませんでした。再読み込みしてください。');
+      }
+    } finally {
+      setBusy(false);
+      inFlight.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = setTimeout(() => setToast(null), overlay.depositToastAutoDismissMs);
+    return () => clearTimeout(timeout);
+  }, [toast]);
+
+  return (
+    <LifeBankContext.Provider value={{
+      state, status, error, busy, toast, run, reload,
+      complete: (id) => { void run((api) => api.completeQuest(id), (deposit) => { if (deposit) setToast(deposit); }); },
+    }}>
+      {children}
+    </LifeBankContext.Provider>
+  );
+}
+
+export function useLifeBank() {
+  const value = useContext(LifeBankContext);
+  if (!value) throw new Error('LifeBankProvider is required');
+  return value;
+}

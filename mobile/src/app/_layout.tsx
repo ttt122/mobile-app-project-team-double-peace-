@@ -1,20 +1,27 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { useEffect } from 'react';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
 import { DatabaseGate } from '@/data/database-gate';
+import { LifeBankNavigation } from '@/features/life-bank/navigation';
+import { LifeBankProvider } from '@/features/life-bank/state';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 
-SplashScreen.preventAutoHideAsync();
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
+
+  useEffect(() => {
+    void SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
       <DatabaseGate>
-        <AppTabs />
+        <LifeBankProvider>
+          <LifeBankNavigation />
+        </LifeBankProvider>
       </DatabaseGate>
     </ThemeProvider>
   );

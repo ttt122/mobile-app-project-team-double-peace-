@@ -2,42 +2,12 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 
 const { migrateDatabase } = require('../src/data/schema.ts');
 const { createRepositories } = require('../src/data/repositories.ts');
 
-function openDatabase(filename = ':memory:') {
-  const database = new DatabaseSync(filename);
-  const connection = {
-    async execAsync(sql) {
-      database.exec(sql);
-    },
-    async getFirstAsync(sql, ...params) {
-      const row = database.prepare(sql).get(...params);
-      return row ? { ...row } : null;
-    },
-    async getAllAsync(sql, ...params) {
-      return database.prepare(sql).all(...params).map((row) => ({ ...row }));
-    },
-    async runAsync(sql, ...params) {
-      return database.prepare(sql).run(...params);
-    },
-    async withExclusiveTransactionAsync(callback) {
-      database.exec('BEGIN IMMEDIATE');
-      try {
-        await callback(connection);
-        database.exec('COMMIT');
-      } catch (error) {
-        database.exec('ROLLBACK');
-        throw error;
-      }
-    },
-    close: () => database.close(),
-  };
-  return connection;
-}
+const { openDatabase } = require('./sqlite.cjs');
 
 function deposit(id, amount) {
   return {

@@ -1,0 +1,82 @@
+import source from '../../../life-bank-handoff/samples/plans.json' with { type: 'json' };
+import type { Breakdown, GoalCategory, Quest } from '../data/models';
+
+export const goalCategories = [
+  '技術・キャリア', '英語・語学', '健康・運動', '学習・資格', '創作・副業', 'その他',
+] as const satisfies readonly GoalCategory[];
+
+export type QuestTemplate = Pick<Quest, 'title' | 'detail' | 'skill' | 'minutes' | 'reward' | 'kind' | 'energy'>;
+type Plan = {
+  domains: readonly string[];
+  longTerm: string;
+  midTerm: string;
+  shortTerm: string;
+  monthly: string;
+  weekly: string;
+  quests: readonly QuestTemplate[];
+};
+
+const plans = source.categories as Record<GoalCategory, Plan>;
+const levelLabels = [
+  '理想の人生', '人生の最終目標', '長期目標', '中期目標', '短期目標',
+  '月間目標', '週間目標', '毎日の目標', 'マイクロクエスト', '行動開始の最小単位',
+];
+
+export function resolveCategory(category: string): GoalCategory {
+  return goalCategories.find((value) => value === category) ?? 'その他';
+}
+
+export function getPlan(category: GoalCategory): Plan {
+  return plans[category];
+}
+
+export function buildBreakdown(title: string, category: GoalCategory, abilityNote: string): Breakdown {
+  const plan = getPlan(category);
+  const texts = [
+    source.levelMapping.LEVEL1.replace('{目標タイトル}', () => title),
+    title, plan.longTerm, plan.midTerm, plan.shortTerm, plan.monthly, plan.weekly,
+    '今日のクエストを1つ以上達成する',
+    '2〜5分で終わる最小の行動から始める',
+    plan.quests[0].title,
+  ];
+  return {
+    levels: texts.map((text, index) => ({ level: index + 1, label: levelLabels[index], text })),
+    skills: plan.domains.map((name, order) => ({ name, order, requires: plan.domains[order - 1] ?? '' })),
+    abilityNote,
+    generatedBy: '自動生成',
+  };
+}
+
+export function pickQuests(category: GoalCategory, dailyMinutes: number, shift: number): QuestTemplate[] {
+  const pool = getPlan(category).quests.filter((quest) => dailyMinutes >= 45 || quest.energy !== 'high');
+  const offset = shift % pool.length;
+  const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
+  const budget = Math.max(10, dailyMinutes);
+  const selected: QuestTemplate[] = [];
+  let remaining = budget;
+
+  for (const quest of rotated) {
+    if (quest.minutes > remaining) continue;
+    selected.push(quest);
+    remaining -= quest.minutes;
+    if (selected.length === 4) break;
+  }
+
+  if (selected.some(({ kind }) => kind === 'micro')) return selected;
+
+  // Keep both the micro-quest guarantee and the budget when the rotated selection is full.
+  const micro = getPlan(category).quests[0];
+  while (selected.length === 4 || remaining < micro.minutes) {
+    remaining += selected.pop()!.minutes;
+  }
+  return [micro, ...selected];
+}
+
+const questPriority: Record<Quest['kind'], number> = {
+  micro: 0, start2: 0, normal: 1, health: 2, rest: 2,
+};
+
+export function nextAction(quests: readonly Quest[]): Quest | undefined {
+  return quests.filter(({ status }) => status === 'todo' || status === 'active')
+    .sort((a, b) => questPriority[a.kind] - questPriority[b.kind] || a.minutes - b.minutes)[0];
+}

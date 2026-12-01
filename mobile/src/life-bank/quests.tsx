@@ -1,0 +1,127 @@
+import { useState } from 'react';
+
+import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import type { Quest } from '@/data/models';
+import { Icon } from './icons';
+import { Action, BottomSheet, Press, Pulse, SuccessMark, SwipeConfirm } from './interactions';
+import { points } from './overview';
+import { useLifeBank } from './session';
+import { corner, gap, palette, typography } from './theme';
+
+const statusLabels: Record<Quest['status'], string> = {
+  todo: '未着手', active: '進行中', done: '達成済み', skipped: 'スキップ',
+};
+
+export function QuestList({ quests, onSelect, embedded = false }: {
+  quests: Quest[]; onSelect: (quest: Quest) => void; embedded?: boolean;
+}) {
+  return (
+    <View style={embedded ? undefined : styles.list}>
+      {quests.map((quest, index) => {
+        const done = quest.status === 'done';
+        return (
+          <Press key={quest.id} style={[styles.row, (embedded || index > 0) && styles.divider]} onPress={() => onSelect(quest)}
+            accessibilityLabel={`${quest.title}、${quest.minutes}分、${points.format(quest.reward)}ポイント、${statusLabels[quest.status]}`}>
+            <View style={[styles.questIcon, done && styles.questDone]}>
+              <Icon name={done ? 'check' : 'quests'} color={done ? palette.success : palette.goldInk} size={19} />
+            </View>
+            <View style={styles.copy}>
+              <Text style={typography.strong}>{quest.title}</Text>
+              <Text style={typography.small}>{quest.minutes}分{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>
+            </View>
+            <Text style={[typography.number, styles.reward]}>+{points.format(quest.reward)}<Text style={styles.unit}> pt</Text></Text>
+            <Icon name="chevron" size={14} color={palette.goldInk} />
+          </Press>
+        );
+      })}
+    </View>
+  );
+}
+
+export function QuestDetails({ quest, onClose, onAwarded }: {
+  quest: Quest; onClose: () => void; onAwarded: (amount: number) => void;
+}) {
+  const { demo, complete } = useLifeBank();
+  const { run, busy, error } = useLifeBankProvider();
+  const [confirmed, setConfirmed] = useState<number | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const open = quest.status === 'todo' || quest.status === 'active';
+
+  async function confirm() {
+    if (busy || confirming) return;
+    setConfirming(true);
+    try {
+      await complete(quest.id, amount => {
+        setConfirmed(amount);
+        onAwarded(amount);
+      });
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  return (
+    <BottomSheet title={quest.title} onClose={onClose}>
+      <ScrollView bounces={false} style={styles.sheetScroll} contentContainerStyle={styles.sheetContent}>
+        <View style={styles.sheetMeta}>
+          <Icon name="clock" size={17} color={palette.goldInk} />
+          <Text style={typography.small}>{quest.minutes}分{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>
+        </View>
+        {!!quest.detail && <Text style={typography.body}>{quest.detail}</Text>}
+        <View style={styles.rewardPanel}>
+          <Text style={typography.small}>{confirmed !== null || quest.status === 'done' ? '獲得ポイント' : '達成報酬'}</Text>
+          <Text style={[typography.number, styles.sheetReward]}>{points.format(quest.reward)}<Text style={styles.unit}> pt</Text></Text>
+        </View>
+        {!demo && error && <Text accessibilityRole="alert" style={[typography.body, styles.error]}>{error}</Text>}
+        {confirmed !== null ? (
+          <View accessibilityLiveRegion="polite" style={styles.completed}>
+            <SuccessMark />
+            <View style={styles.copy}>
+              <Text style={typography.strong}>クエスト達成</Text>
+              <Text style={typography.small}>{demo ? 'サンプル通帳' : '通帳'}に {points.format(confirmed)} pt を記録しました。</Text>
+            </View>
+          </View>
+        ) : open ? (
+          <>
+            {confirming && busy ? (
+              <View style={styles.completed} accessibilityLiveRegion="polite">
+                <Pulse style={styles.loadingMark} />
+                <Text style={typography.muted}>達成を記録しています…</Text>
+              </View>
+            ) : <SwipeConfirm onConfirm={confirm} disabled={busy} />}
+            {!demo && (
+              <View style={styles.actions}>
+                {quest.status === 'todo' && <Action label="開始する" kind="secondary" disabled={busy}
+                  onPress={() => { void run(api => api.startQuest(quest.id)); }} />}
+                <Action label="今日はスキップ" kind="text" disabled={busy}
+                  onPress={() => { void run(api => api.skipQuest(quest.id), onClose); }} />
+              </View>
+            )}
+          </>
+        ) : <Text style={typography.muted}>{statusLabels[quest.status]}</Text>}
+      </ScrollView>
+    </BottomSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  list: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: corner.panel, overflow: 'hidden' },
+  row: { minHeight: 68, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(2), borderRadius: 0 },
+  divider: { borderTopWidth: 1, borderColor: palette.line },
+  questIcon: { width: 36, height: 36, borderRadius: corner.control, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.goldSoft },
+  questDone: { backgroundColor: palette.successSoft },
+  copy: { flex: 1, gap: 2 },
+  reward: { color: palette.goldInk, fontWeight: '700', fontSize: 14, flexShrink: 1, textAlign: 'right' },
+  unit: { ...typography.small, fontWeight: '600' },
+  sheetScroll: { flexGrow: 0 },
+  sheetContent: { paddingBottom: gap(1), gap: gap(3) },
+  sheetMeta: { flexDirection: 'row', alignItems: 'center', gap: gap(2) },
+  rewardPanel: { backgroundColor: palette.goldSoft, borderRadius: corner.control, padding: gap(4), gap: 2 },
+  sheetReward: { fontSize: 30, fontWeight: '700' },
+  error: { color: palette.danger },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: gap(2) },
+  loadingMark: { width: 34, height: 34 },
+  completed: { flexDirection: 'row', alignItems: 'center', gap: gap(3), marginTop: gap(2) },
+});

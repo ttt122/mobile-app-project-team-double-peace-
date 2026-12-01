@@ -1,0 +1,39 @@
+import { SymbolView } from 'expo-symbols';
+import type { ComponentProps } from 'react';
+
+import { palette } from './theme';
+
+const icons = {
+  bank: { ios: 'building.columns', android: 'account_balance', web: 'account_balance' },
+  book: { ios: 'book.closed', android: 'book_2', web: 'book_2' },
+  quests: { ios: 'checklist', android: 'checklist', web: 'checklist' },
+  history: { ios: 'list.bullet.rectangle', android: 'receipt_long', web: 'receipt_long' },
+  skills: { ios: 'point.3.connected.trianglepath.dotted', android: 'account_tree', web: 'account_tree' },
+  store: { ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' },
+  settings: { ios: 'gearshape', android: 'settings', web: 'settings' },
+  eye: { ios: 'eye', android: 'visibility', web: 'visibility' },
+  eyeOff: { ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' },
+  arrow: { ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' },
+  chevron: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
+  check: { ios: 'checkmark', android: 'check', web: 'check' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
+  clock: { ios: 'clock', android: 'schedule', web: 'schedule' },
+  refresh: { ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' },
+  in: { ios: 'arrow.down.left', android: 'south_west', web: 'south_west' },
+  out: { ios: 'arrow.up.right', android: 'north_east', web: 'north_east' },
+  search: { ios: 'magnifyingglass', android: 'search', web: 'search' },
+  leaf: { ios: 'leaf', android: 'eco', web: 'eco' },
+  shirt: { ios: 'tshirt', android: 'checkroom', web: 'checkroom' },
+  star: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
+  desk: { ios: 'desktopcomputer', android: 'desk', web: 'desk' },
+  chair: { ios: 'chair.lounge', android: 'chair', web: 'chair' },
+  car: { ios: 'car', android: 'directions_car', web: 'directions_car' },
+  land: { ios: 'map', android: 'map', web: 'map' },
+  home: { ios: 'house', android: 'home', web: 'home' },
+} as const satisfies Record<string, ComponentProps<typeof SymbolView>['name']>;
+
+export type IconName = keyof typeof icons;
+
+export function Icon({ name, size = 20, color = palette.ink }: { name: IconName; size?: number; color?: string }) {
+  return <SymbolView accessible={false} name={icons[name]} size={size} tintColor={color} />;
+}

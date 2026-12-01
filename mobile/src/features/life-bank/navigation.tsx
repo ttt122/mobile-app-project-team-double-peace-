@@ -1,88 +1,74 @@
 import { Tabs } from 'expo-router/js-tabs';
-import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { animation, layout } from '@/theme/tokens';
-import { useLifeBank } from './state';
-import { Action, Copy, usePalette } from './ui';
+import { Icon, type IconName } from '@/life-bank/icons';
+import { Press } from '@/life-bank/interactions';
+import { useLifeBank } from '@/life-bank/session';
+import { gap, motion, palette } from '@/life-bank/theme';
+import { layout } from '@/theme/tokens';
 
 const tabs = [
-  { name: 'index', label: '通帳', icon: { ios: 'book.closed', android: 'book' } },
-  { name: 'quests', label: 'クエスト', icon: { ios: 'checklist', android: 'checklist' } },
-  { name: 'bank', label: '口座', icon: { ios: 'building.columns', android: 'account_balance' } },
-  { name: 'more', label: '設定', icon: { ios: 'gearshape', android: 'settings' } },
-] as const satisfies readonly { name: string; label: string; icon: SymbolViewProps['name'] }[];
+  { name: 'index', label: '通帳', icon: 'book' },
+  { name: 'quests', label: 'クエスト', icon: 'quests' },
+  { name: 'bank', label: '明細', icon: 'history' },
+  { name: 'skills', label: '目標', icon: 'skills' },
+  { name: 'store', label: 'ストア', icon: 'store' },
+  { name: 'more', label: '設定', icon: 'settings' },
+] as const satisfies readonly { name: string; label: string; icon: IconName }[];
 
 export function LifeBankNavigation() {
-  const palette = usePalette();
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const { state, status, toast, reload } = useLifeBank();
-  const tabWidth = Math.min(width - 24, layout.maxWidth - 32);
-
-  if (!state) {
-    return (
-      <View style={[styles.center, { backgroundColor: palette.bg }]}>
-        {status === 'error' ? <Action label="再読み込み" onPress={reload} />
-          : <Copy accessibilityLiveRegion="polite">{status === 'web'
-            ? 'LIFE BANK は Expo Go（iOS・Android）で開いてください。'
-            : 'LIFE BANK を読み込み中…'}</Copy>}
-      </View>
-    );
-  }
+  const { reducedMotion } = useLifeBank();
+  const { bottom, left, right } = useSafeAreaInsets();
 
   return (
-    <>
-      <Tabs screenOptions={{
+    <Tabs
+      backBehavior="history"
+      screenOptions={{
         headerShown: false,
-        sceneStyle: { backgroundColor: palette.bg },
-        tabBarActiveTintColor: palette.navy,
-        tabBarInactiveTintColor: palette.text,
-        tabBarActiveBackgroundColor: palette['gold-soft'],
-        tabBarHideOnKeyboard: true,
-        tabBarLabelStyle: { fontWeight: '700', fontSize: 11 },
-        tabBarItemStyle: { borderRadius: 24, overflow: 'hidden', paddingVertical: 4 },
-        tabBarStyle: [
-          styles.tabs,
-          { left: (width - tabWidth) / 2, width: tabWidth, bottom: Math.max(insets.bottom, 8) + 6,
-            backgroundColor: palette.surface, borderColor: palette.border },
-        ],
-      }} safeAreaInsets={{ bottom: 0 }}>
-        {tabs.map(({ name, label, icon }) => (
-          <Tabs.Screen key={name} name={name} options={{
-            title: label,
-            tabBarAccessibilityLabel: label,
-            tabBarIcon: ({ color }) => <SymbolView name={icon} size={18} tintColor={color} />,
-          }} />
-        ))}
-        <Tabs.Screen name="explore" options={{ href: null }} />
-      </Tabs>
-      {toast && (
-        <Animated.View key={toast.title + toast.amount} entering={FadeInDown.duration(animation.depositPopMs).reduceMotion(ReduceMotion.System)}
-          accessibilityLiveRegion="polite" accessibilityRole="alert" pointerEvents="none"
-          style={[styles.toast, { top: insets.top + 12, backgroundColor: palette.surface, borderColor: palette.border }]}>
-          <Copy style={{ color: palette.accent, fontWeight: '700' }}>✓</Copy>
-          <View style={{ flexShrink: 1 }}>
-            <Copy variant="sm" style={{ fontWeight: '700' }}>{toast.amount.toLocaleString('ja-JP')}円 入金しました</Copy>
-            <Copy variant="xs" muted numberOfLines={1}>{toast.title}</Copy>
+        animation: reducedMotion ? 'none' : 'fade',
+        transitionSpec: reducedMotion ? undefined : { animation: 'timing', config: { duration: motion.page } },
+        sceneStyle: { backgroundColor: palette.background },
+      }}
+      tabBar={({ state, emitter, navigateToTab }) => (
+        <View style={[styles.bar, { paddingLeft: left, paddingRight: right }]}>
+          <View accessibilityRole="tablist" style={[styles.items, { paddingBottom: Math.max(bottom, gap(2)) }]}>
+            {tabs.map(tab => {
+              const route = state.routes.find(item => item.name === tab.name);
+              const selected = state.routes[state.index]?.name === tab.name;
+              return (
+                <Press
+                  key={tab.name}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={tab.label}
+                  style={[styles.tab, selected && styles.selected]}
+                  onPress={() => {
+                    if (!route) return;
+                    const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+                    if (!selected && !event.defaultPrevented) navigateToTab(route.key);
+                  }}>
+                  <Icon name={tab.icon} size={21} color={selected ? palette.goldInk : palette.muted} />
+                  <Text allowFontScaling maxFontSizeMultiplier={1.35} style={[styles.label, selected && styles.selectedLabel]}>{tab.label}</Text>
+                </Press>
+              );
+            })}
           </View>
-        </Animated.View>
-      )}
-    </>
+        </View>
+      )}>
+      {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />)}
+      <Tabs.Screen name="explore" options={{ href: null }} />
+    </Tabs>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  tabs: {
-    position: 'absolute', borderRadius: 28, borderTopWidth: 1, borderWidth: 1,
-    height: 60, padding: 5, elevation: 3,
-  },
-  toast: {
-    position: 'absolute', alignSelf: 'center', maxWidth: '90%', zIndex: 5,
-    flexDirection: 'row', gap: 10, alignItems: 'center', borderRadius: 24, borderWidth: 1,
-    paddingVertical: 10, paddingHorizontal: 16, elevation: 5,
-  },
+  bar: { backgroundColor: Platform.OS === 'web' ? layout.outerBackground.light : palette.surface },
+  items: { flexDirection: 'row', alignSelf: 'center', width: '100%', maxWidth: layout.maxWidth,
+    backgroundColor: palette.surface, borderTopWidth: 1, borderColor: palette.line,
+    paddingHorizontal: gap(2), paddingTop: gap(2), gap: 2 },
+  tab: { flex: 1, minHeight: 50, borderRadius: gap(2), alignItems: 'center', justifyContent: 'center', paddingVertical: gap(1), gap: 3 },
+  selected: { backgroundColor: palette.goldSoft },
+  label: { color: palette.muted, fontSize: 10, fontWeight: '500', textAlign: 'center' },
+  selectedLabel: { color: palette.goldInk, fontWeight: '700' },
 });

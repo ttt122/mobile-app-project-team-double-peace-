@@ -1,0 +1,133 @@
+import { router } from 'expo-router';
+import type { ComponentRef, PropsWithChildren, Ref } from 'react';
+import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Icon, type IconName } from './icons';
+import { Action, IconButton, Press, Pulse, Toast, type ToastMessage } from './interactions';
+import { useLifeBank } from './session';
+import { corner, gap, palette, typography } from './theme';
+import { layout } from '@/theme/tokens';
+
+export function Page({ title, description, children, showWithoutData = false, notice, scrollRef }: PropsWithChildren<{
+  title: string; description?: string; showWithoutData?: boolean;
+  notice?: { message: ToastMessage | null; onDismiss: () => void };
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+}>) {
+  const { demo, overview, refreshing, refresh, error } = useLifeBank();
+  const reload = () => { void refresh(); };
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+      <KeyboardAvoidingView style={styles.frame} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.header}>
+          <View style={styles.brand}>
+            <View style={styles.brandIcon}><Icon name="bank" size={20} color={palette.goldSoft} /></View>
+            <Text style={styles.brandText}>LIFE BANK</Text>
+          </View>
+          {demo ? (
+            <Press onPress={() => router.navigate('/more')} accessibilityLabel="サンプル表示の設定" style={styles.demoBadge}>
+              <View style={styles.badgeDot} />
+              <Text style={styles.badgeLabel}>サンプル表示</Text>
+            </Press>
+          ) : (
+            <IconButton icon="refresh" bordered label="読み込み直す" onPress={reload} disabled={refreshing} busy={refreshing} />
+          )}
+        </View>
+        <ScrollView
+          ref={scrollRef}
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          refreshControl={!demo && Platform.OS !== 'web' ? <RefreshControl
+            refreshing={refreshing && Boolean(overview)}
+            onRefresh={reload} colors={[palette.goldInk]} tintColor={palette.goldInk}
+            progressBackgroundColor={palette.surface} /> : undefined}>
+          <View style={styles.pageTitle}>
+            <Text accessibilityRole="header" style={typography.title}>{title}</Text>
+            {description && <Text style={typography.small}>{description}</Text>}
+          </View>
+          {error && <Empty title="再読み込みが必要です" icon="refresh" description={error}>
+            <Action label="再読み込み" icon="refresh" onPress={reload} disabled={refreshing} />
+          </Empty>}
+          {overview || showWithoutData ? children : !error && <Skeleton />}
+        </ScrollView>
+        {notice && <Toast {...notice} />}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+export function SectionHeader({ title, action, onPress }: { title: string; action?: string; onPress?: () => void }) {
+  return (
+    <View style={styles.sectionHeader}>
+      <Text accessibilityRole="header" style={[typography.section, styles.sectionTitle]}>{title}</Text>
+      {action && onPress && <Press onPress={onPress} style={styles.sectionAction}>
+        <Text style={styles.sectionLink}>{action}</Text><Icon name="chevron" size={15} color={palette.goldInk} />
+      </Press>}
+    </View>
+  );
+}
+
+export function Empty({ title, description, icon, children }: PropsWithChildren<{
+  title: string; description?: string; icon: IconName;
+}>) {
+  return (
+    <View style={styles.empty}>
+      <View style={styles.emptyIcon}><Icon name={icon} size={21} color={palette.goldInk} /></View>
+      <View style={styles.emptyCopy}>
+        <Text style={typography.strong}>{title}</Text>
+        {description && <Text style={typography.small}>{description}</Text>}
+      </View>
+      {children && <View style={styles.emptyAction}>{children}</View>}
+    </View>
+  );
+}
+
+function Skeleton() {
+  return (
+    <View accessible accessibilityLabel="読み込み中" accessibilityRole="progressbar" style={styles.skeleton}>
+      <View style={styles.skeletonPanel}>
+        <Pulse style={{ width: '30%', height: 12 }} />
+        <Pulse style={{ width: '58%', height: 40 }} />
+        <Pulse style={{ width: '72%', height: 14 }} />
+      </View>
+      <Pulse style={{ width: '38%', height: 20 }} />
+      <View style={styles.skeletonPanel}>
+        <Pulse style={{ width: '90%', height: 14 }} />
+        <Pulse style={{ width: '70%', height: 14 }} />
+        <Pulse style={{ width: '80%', height: 14 }} />
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: Platform.OS === 'web' ? layout.outerBackground.light : palette.background },
+  frame: { alignSelf: 'center', width: '100%', maxWidth: layout.maxWidth, flex: 1, backgroundColor: palette.background },
+  header: {
+    minHeight: 66, paddingHorizontal: gap(5), paddingVertical: gap(2), flexDirection: 'row',
+    alignItems: 'center', justifyContent: 'space-between', borderBottomColor: palette.line, borderBottomWidth: 1,
+    backgroundColor: palette.surface, gap: gap(2),
+  },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: gap(2), flexShrink: 1 },
+  brandIcon: { width: 34, height: 34, borderRadius: corner.control, backgroundColor: palette.solid, alignItems: 'center', justifyContent: 'center' },
+  brandText: { color: palette.ink, fontSize: 15, fontWeight: '700', letterSpacing: 2.2, flexShrink: 1 },
+  demoBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: gap(2) },
+  badgeDot: { backgroundColor: palette.gold, width: 6, height: 6, borderRadius: 3 },
+  badgeLabel: { ...typography.small, color: palette.goldInk, fontWeight: '600' },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: gap(5), paddingTop: gap(5), paddingBottom: gap(8), gap: gap(5) },
+  pageTitle: { gap: gap(1) },
+  sectionHeader: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: gap(2) },
+  sectionTitle: { flexShrink: 1 },
+  sectionAction: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', minHeight: 44, gap: gap(1), paddingLeft: gap(2) },
+  sectionLink: { color: palette.goldInk, fontSize: 13, fontWeight: '600' },
+  empty: { gap: gap(3), padding: gap(4), backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, borderRadius: corner.panel },
+  emptyIcon: { width: 40, height: 40, borderRadius: corner.control, backgroundColor: palette.goldSoft, alignItems: 'center', justifyContent: 'center' },
+  emptyCopy: { gap: gap(1) },
+  emptyAction: { alignSelf: 'flex-start' },
+  skeleton: { gap: gap(5) },
+  skeletonPanel: { gap: gap(4), padding: gap(5), backgroundColor: palette.surface, borderRadius: corner.panel },
+});

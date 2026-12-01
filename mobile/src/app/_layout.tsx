@@ -1,26 +1,30 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { DefaultTheme, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import { DatabaseGate } from '@/data/database-gate';
 import { LifeBankNavigation } from '@/features/life-bank/navigation';
 import { LifeBankProvider } from '@/features/life-bank/state';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { LifeBankSession } from '@/life-bank/session';
+import { palette } from '@/life-bank/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+const theme = {
+  ...DefaultTheme,
+  colors: { ...DefaultTheme.colors, background: palette.background, card: palette.surface, border: palette.line, text: palette.ink, primary: palette.goldInk },
+};
 
-  useEffect(() => {
-    void SplashScreen.hideAsync().catch(() => {});
-  }, []);
+export default function RootLayout() {
+  useEffect(() => { void SplashScreen.hideAsync().catch(() => {}); }, []);
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={theme}>
+      <StatusBar style="dark" />
       <DatabaseGate>
         <LifeBankProvider>
-          <LifeBankNavigation />
+          <LifeBankSession><LifeBankNavigation /></LifeBankSession>
         </LifeBankProvider>
       </DatabaseGate>
     </ThemeProvider>

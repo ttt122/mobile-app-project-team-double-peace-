@@ -1,9 +1,12 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import type { EnergyMode, Goal, GoalStatus, Profile, Quest } from '../data/models';
+import { storeItems, type StoreItem } from '../constants/store-items.ts';
+import type { EnergyMode, Goal, GoalStatus, Profile, Purchase, Quest } from '../data/models';
 import { createRepositories } from '../data/repositories.ts';
+import { getBankSummary } from './bank.ts';
 import { dateIndex, localDate } from './date.ts';
 import { buildBreakdown, pickQuests, resolveCategory } from './plans.ts';
+import { getGoalSkills } from './skills.ts';
 
 type Repositories = ReturnType<typeof createRepositories>;
 type Database = Pick<SQLiteDatabase, 'withExclusiveTransactionAsync'>;
@@ -13,6 +16,12 @@ export type GoalInput = { title: string; category: string; deadline: string };
 export type QuestInput = { title: string; minutes: string; reward: string; goalId: number | null };
 export type GoalProgress = { total: number; done: number; earned: number; percent: number };
 export type Deposit = { amount: number; title: string };
+export type StoreSnapshot = {
+  balance: number;
+  catalog: readonly StoreItem[];
+  ownedCounts: Partial<Record<string, number>>;
+  purchases: Purchase[];
+};
 export type TimerCompletion = 'full' | 'two-minute';
 export type FocusTimerSnapshot = {
   id: symbol;
@@ -34,6 +43,15 @@ type FocusTimer = {
 };
 
 export class LifeBankInputError extends Error {}
+export class StoreBalanceError extends LifeBankInputError {
+  readonly shortfall: number;
+
+  constructor(shortfall: number) {
+    super(`残高不足です（あと ¥${shortfall.toLocaleString('ja-JP')} 必要です）`);
+    this.shortfall = shortfall;
+  }
+}
+
 export class FocusTimerError extends LifeBankInputError {
   readonly code: 'timer-open' | 'timer-ineligible' | 'quest-ineligible';
 
@@ -198,6 +216,36 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
         todayIncome: await repo.transactions.incomeBetween(start, end),
         completedToday: await repo.quests.countCompletedBetween(start, end),
       };
+    }),
+
+    getBankSummary: () => transact(getBankSummary),
+
+    getTransactionHistory: () => transact((repo) => repo.transactions.listRecent()),
+
+    getGoalSkills: (goalId: number) => transact((repo) => getGoalSkills(repo, goalId)),
+
+    getStore: () => transact(async (repo): Promise<StoreSnapshot> => {
+      const { balance } = await repo.transactions.getTotals();
+      const purchases = await repo.purchases.list();
+      const counts = new Map<string, number>();
+      for (const { itemKey } of purchases) counts.set(itemKey, (counts.get(itemKey) ?? 0) + 1);
+      return { balance, catalog: storeItems, ownedCounts: Object.fromEntries(counts), purchases };
+    }),
+
+    buyItem: (itemKey: string) => transact(async (repo, now): Promise<Purchase> => {
+      const item = storeItems.find((entry) => entry.itemKey === itemKey);
+      if (!item) throw new LifeBankInputError('商品が見つかりません。');
+      const { balance } = await repo.transactions.getTotals();
+      if (balance < item.price) throw new StoreBalanceError(item.price - balance);
+
+      const purchase = { ...item, createdAt: now.getTime() };
+      const { lastInsertRowId: id } = await repo.purchases.create(purchase);
+      const recorded = await repo.transactions.append({
+        refKey: `purchase:${id}`, type: 'purchase', amount: -item.price,
+        label: item.name, createdAt: purchase.createdAt,
+      });
+      if (!recorded) throw new Error(`Purchase ledger entry already exists: ${id}`);
+      return { id, ...purchase };
     }),
 
     saveProfile: (input: ProfileInput) => transact(async (repo) => {

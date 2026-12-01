@@ -63,6 +63,10 @@ export function createRepositories(db: QueryConnection) {
                 SUM(CASE WHEN status = 'done' THEN reward ELSE 0 END) AS earned
          FROM quests WHERE goal_id IS NOT NULL GROUP BY goal_id`,
       ),
+      getSkillProgress: (goalId: number) => db.getAllAsync<{ skill: string; total: number; done: number }>(
+        `SELECT skill, COUNT(*) AS total, SUM(status = 'done') AS done
+         FROM quests WHERE goal_id = ? GROUP BY skill`, goalId,
+      ),
       countCompletedBetween: async (start: number, end: number) => {
         const row = await db.getFirstAsync<{ count: number }>(
           "SELECT COUNT(*) AS count FROM quests WHERE status = 'done' AND completed_at >= ? AND completed_at < ?",
@@ -97,6 +101,15 @@ export function createRepositories(db: QueryConnection) {
         );
         return row?.income ?? 0;
       },
+      getDailyTotals: () => db.getAllAsync<{ date: string; income: number; net: number }>(
+        `SELECT date(created_at / 1000.0, 'unixepoch', 'localtime') AS date,
+                SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) AS income, SUM(amount) AS net
+         FROM transactions GROUP BY date ORDER BY date`,
+      ),
+      getCategoryEarnings: () => db.getAllAsync<{ category: string; earned: number; depositCount: number }>(
+        `SELECT category, SUM(amount) AS earned, COUNT(*) AS depositCount
+         FROM transactions WHERE amount > 0 GROUP BY category ORDER BY earned DESC, category`,
+      ),
       async getTotals(): Promise<LedgerTotals> {
         const totals = await db.getFirstAsync<LedgerTotals>(
           `SELECT COALESCE(SUM(amount), 0) AS balance,
@@ -111,6 +124,10 @@ export function createRepositories(db: QueryConnection) {
     purchases: {
       list: () => db.getAllAsync<Purchase>(
         'SELECT id, item_key AS itemKey, name, price, created_at AS createdAt FROM purchases ORDER BY id',
+      ),
+      create: ({ itemKey, name, price, createdAt }: Omit<Purchase, 'id'>) => db.runAsync(
+        'INSERT INTO purchases (item_key, name, price, created_at) VALUES (?, ?, ?, ?)',
+        itemKey, name, price, createdAt,
       ),
     },
     health: {

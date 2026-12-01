@@ -1,6 +1,8 @@
-# 17. バックエンド接続仕様（Phase 1–3）
+# 17. バックエンド接続仕様（Phase 1–4）
 
 対象は外側の `mobile/`。フロントエンドからは `mobile/src/services/life-bank.ts` の `LifeBankService` を入口とし、開いたサービスインスタンスを画面間・バックグラウンド復帰時にも再利用する。既存のネイティブ側 `openLifeBank()` は DB を開いてサービスを返し、Web 側の同名関数は `null` を返す。タイマーのモーダル、表示更新、入金演出、モード選択と最終6タブ構成はフロントエンド担当範囲。
+
+Phase 4 の口座・スキル・ストアの接続は §8 を参照。
 
 ## 1. 初期化とエラー
 
@@ -158,7 +160,7 @@ type Purchase = { id: number; itemKey: string; name: string; price: number; crea
 type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simDate: string; updatedAt: number };
 ```
 
-`Goal.breakdown` は `Breakdown` の JSON 文字列。新規生成では最初の `requires` は空文字で、型上は旧データの `null` も扱う。`purchases` と `health` は基盤の読み取りのみ提供する。
+`Goal.breakdown` は `Breakdown` の JSON 文字列。新規生成では最初の `requires` は空文字で、型上は旧データの `null` も扱う。`health` は基盤の読み取りのみ提供する。
 
 `createRepositories(db: Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>)` は次のオブジェクトを返す。`RunResult` は `SQLiteRunResult`（`changes`, `lastInsertRowId`）。リポジトリはアプリ入力検証や複数操作のトランザクションを行わず、SQL エラーは reject する。フロントエンドの書き込みは §2–3 のサービスを使う。
 
@@ -168,7 +170,7 @@ type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simD
 | `goals` | `list(): Promise<Goal[]>`（ID 順）、`find(id: number): Promise<Goal \| null>`、`create(input: Omit<Goal, 'id' \| 'status'>): Promise<RunResult>`（既定 active）、`setStatus(id: number, status: GoalStatus): Promise<RunResult>`、`remove(id: number): Promise<RunResult>`（目標行のみ）。 |
 | `quests` | `listForDate(date: string): Promise<Quest[]>`（ID 順）、`find(id: number): Promise<Quest \| null>`、`findTwoMinute(title: string): Promise<Quest \| null>`（派生種別とタイトル一致の最小 ID）、`create(input: Omit<Quest, 'id' \| 'status' \| 'completedAt' \| 'targetKm'> & { targetKm?: number \| null }): Promise<RunResult>`（todo、既定 `targetKm=null`）、`setStatus(id: number, status: QuestStatus, completedAt?: number \| null): Promise<RunResult>`（時刻省略時 `null`）、`removeForGoal(id: number): Promise<RunResult>`、`getProgress(): Promise<{goalId: number; total: number; done: number; earned: number}[]>`（目標ごとに全日付）、`countCompletedBetween(start: number, end: number): Promise<number>`（`[start,end)`）。 |
 | `transactions` | `append(input: Omit<WalletTransaction, 'id' \| 'category'> & { category?: string }): Promise<boolean>`（カテゴリ既定 `''`、一意キー衝突は `false`）、`listRecent(): Promise<WalletTransaction[]>`（作成日時・ID とも降順、最大200件）、`getTotals(): Promise<LedgerTotals>`（全台帳、支出合計は正の値。SQLite が集計行を返さない場合 `Error`）、`incomeBetween(start: number, end: number): Promise<number>`（`[start,end)` の正の金額のみ）。 |
-| `purchases` | `list(): Promise<Purchase[]>`（ID 順）。 |
+| `purchases` | `list(): Promise<Purchase[]>`（ID 順）、`create(input: Omit<Purchase, 'id'>): Promise<RunResult>`（購入行のみ。アプリでは残高検査・台帳記録とまとめて `buyItem` を呼ぶ）。 |
 | `health` | `get(): Promise<HealthSim \| null>`（ID 1）。 |
 
 ## 6. Phase 1–2 フロントエンドとの接点
@@ -237,3 +239,99 @@ type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simD
 | その他 | 30分 | 30分間取り組む |
 | その他 | 学びを1行書く | 今日の学びを1行書く |
 | その他 | 次の一歩を決める | 次の小さな一歩を決める |
+
+## 8. Phase 4 のアプリ向けサービス
+
+すべて既存の `LifeBankService` インスタンスから呼ぶ。読み取りはクエスト生成を実行せず、`load()` の既存の応答形はそのまま。SQLite の失敗は従来どおり reject する。
+
+### 8.1 口座集計・履歴
+
+```ts
+// 型は mobile/src/services/bank.ts
+type BankSummary = LedgerTotals & {
+  income: { today: number; week: number; month: number; year: number };
+  bestDayIncome: number;
+  depositCount: number;
+  assetSeries: { date: string; balance: number }[];
+  earningsByCategory: { category: string; earned: number; depositCount: number }[];
+  earningsByGoal: { goalId: number; title: string; category: GoalCategory; earned: number }[];
+};
+
+getBankSummary(): Promise<BankSummary>
+getTransactionHistory(): Promise<WalletTransaction[]>
+```
+
+- `balance` は全台帳の `SUM(amount)`、`totalEarned` は正の金額の合計、`totalSpent` は負の金額の絶対値合計。`depositCount` は正の取引の件数。`bestDayIncome` は全日付から正の金額の日別合計の最大値。台帳が空ならすべて0。
+- `income` は正の取引のみ。ローカル時刻の暦日・日曜開始の暦週・暦月・暦年で集計する。週は日曜0時を含み、次の日曜0時を含まない。月・年も同じ半開区間。日曜開始は引き継ぎ資料の区切りを採用しており、Web デモの全ソースによる再照合は未実施。
+- `assetSeries` は今日を含む14件を日付昇順で返す。初日の前までの取引を繰り越し、各日の終了時点までの入出金を含める。取引のない日も前日の値を持つ。時刻を変更して翌日以降の取引が存在する場合も、全台帳の残高には含み、今日までの系列には含めない。
+- `earningsByCategory` は分野別の正の台帳取引合計。獲得額の降順、同額は SQLite の `category` 昇順。分野を持たない取引は `category: ''` のまま返す。`earningsByGoal` は現存する全目標を ID 順で返し、獲得額は全日付の done クエストの報酬合計。目標削除後も台帳と分野別集計は保持される。
+- `getTransactionHistory()` は `createdAt` の降順、同時刻は ID の降順、最大200件。上限は口座集計に影響しない。
+
+### 8.2 スキル状態と保存済み分解
+
+```ts
+// 型は mobile/src/services/skills.ts
+type SkillStatus = 'mastered' | 'in-progress' | 'next' | 'locked';
+type SkillProgress = Breakdown['skills'][number] & { status: SkillStatus; total: number; done: number };
+type GoalSkills = { goalId: number; breakdown: Breakdown | null; skills: SkillProgress[] };
+
+getGoalSkills(goalId: number): Promise<GoalSkills | null>
+```
+
+存在しない目標には `null` を返す。目標は存在するが分解が空・破損・型不明の場合は `{goalId, breakdown: null, skills: []}` を返す。通常は保存済み `Breakdown` と `order` 昇順の `skills` を返す。該当目標・同じ `skill` 名の全日付・全状態のクエストを `total`、`done` 状態のみを `done` に数える。
+
+状態は次の順で判定する。
+
+1. `total > 0 && done >= total` → `mastered`
+2. `done > 0` → `in-progress`
+3. 先頭スキル、または直前スキルが `mastered` → `next`
+4. その他 → `locked`
+
+`requires` は保存された参照情報。スキル状態は生成や達成を制限しない。
+
+### 8.3 ストア
+
+```ts
+// mobile/src/constants/store-items.ts
+// storeItems は読み取り専用の8要素。StoreItem は各要素の型の共用体。
+type StoreItem = (typeof storeItems)[number];
+type StoreItemKey = StoreItem['itemKey'];
+
+// mobile/src/services/life-bank.ts
+type StoreSnapshot = {
+  balance: number;
+  catalog: readonly StoreItem[];
+  ownedCounts: Partial<Record<string, number>>;
+  purchases: Purchase[];
+};
+
+getStore(): Promise<StoreSnapshot>
+buyItem(itemKey: string): Promise<Purchase>
+```
+
+| `itemKey` | `name` | `price` |
+|---|---|---:|
+| `plant-set` | 観葉植物セット | 800 |
+| `business-suit` | アバター：ビジネススーツ | 1500 |
+| `gold-theme` | ゴールドテーマ | 2000 |
+| `dream-office` | 理想の仕事部屋 | 3000 |
+| `ergonomic-chair` | エルゴノミクスチェア | 5000 |
+| `compact-car` | コンパクトカー | 30000 |
+| `virtual-land` | 仮想世界の土地 | 50000 |
+| `luxury-home` | 高級住宅（仮想） | 100000 |
+
+- `getStore()` は台帳残高、表順のカタログ、商品キーごとの所有数、購入行の一覧（ID 昇順）を同じトランザクションで読む。未購入キーは `ownedCounts[itemKey] ?? 0`。過去の購入行がカタログ外のキーを持つ場合も所有情報として返す。
+- `buyItem` の引数は商品キーのみ。カタログから価格と名称を解決する。未知キーは `LifeBankInputError`（`商品が見つかりません。`）。不足時は `StoreBalanceError extends LifeBankInputError`、`shortfall: number` を装備し、`message` は `残高不足です（あと ¥X 必要です）`。X は価格と残高の差を `ja-JP` の桁区切りで表す。例は `残高不足です（あと ¥40 必要です）`。
+- 成功時は `Purchase`（`id, itemKey, name, price, createdAt`）を返す。購入行と、同時刻の `refKey='purchase:{id}'`、`type='purchase'`、`amount=-price`、`label=name`、`category=''` の台帳行を同一トランザクションで保存する。失敗・不足・参照キー衝突時は変更を残さない。残高と同額でも購入できる。同じ商品を複数回購入すると各回に別 ID が発行される。ゴールドテーマの購入は所有記録のみ。
+- 商品名・価格は ANALYSIS 第11節に従う。`plant-set` は旧台帳サンプルのキー、他のキーは未収録のため RN の接続契約として定義した。
+
+### 8.4 Phase 4 の内部インターフェース
+
+`getBankSummary(repo: ReturnType<typeof createRepositories>, now: Date): Promise<BankSummary>` と `getGoalSkills(repo: ReturnType<typeof createRepositories>, goalId: number): Promise<GoalSkills | null>` は、アプリ向けメソッドが既存トランザクション内で使う集計関数。フロントエンドは §8.1–8.3 のメソッドを使用する。
+
+| リポジトリ | 追加メソッド |
+|---|---|
+| `transactions` | `getDailyTotals(): Promise<{date: string; income: number; net: number}[]>`（ローカル日付昇順、正の額合計と入出金の正味）、`getCategoryEarnings(): Promise<{category: string; earned: number; depositCount: number}[]>`（正の取引のみ、獲得額降順・カテゴリ昇順）。 |
+| `quests` | `getSkillProgress(goalId: number): Promise<{skill: string; total: number; done: number}[]>`（当該目標の全日付、スキル名でグループ化、並び順未指定）。 |
+
+既存の接続点は §6 を参照。ドーナツ、14日バー、スキル・ストア画面、および6タブの接続はフロントエンド担当範囲。

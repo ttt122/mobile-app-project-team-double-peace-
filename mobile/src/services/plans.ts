@@ -1,12 +1,12 @@
 import source from '../../../life-bank-handoff/samples/plans.json' with { type: 'json' };
-import type { Breakdown, GoalCategory, Quest } from '../data/models';
+import type { Breakdown, EnergyMode, GoalCategory, Quest } from '../data/models';
 
 export const goalCategories = [
   '技術・キャリア', '英語・語学', '健康・運動', '学習・資格', '創作・副業', 'その他',
 ] as const satisfies readonly GoalCategory[];
 
 export type QuestTemplate = Pick<Quest, 'title' | 'detail' | 'skill' | 'minutes' | 'reward' | 'kind' | 'energy'>;
-type Plan = {
+export type Plan = {
   domains: readonly string[];
   longTerm: string;
   midTerm: string;
@@ -17,6 +17,7 @@ type Plan = {
 };
 
 const plans = source.categories as Record<GoalCategory, Plan>;
+const restTemplates = source.nonPlansTemplates.rest as readonly QuestTemplate[];
 const levelLabels = [
   '理想の人生', '人生の最終目標', '長期目標', '中期目標', '短期目標',
   '月間目標', '週間目標', '毎日の目標', 'マイクロクエスト', '行動開始の最小単位',
@@ -47,8 +48,18 @@ export function buildBreakdown(title: string, category: GoalCategory, abilityNot
   };
 }
 
-export function pickQuests(category: GoalCategory, dailyMinutes: number, shift: number): QuestTemplate[] {
-  const pool = getPlan(category).quests.filter((quest) => dailyMinutes >= 45 || quest.energy !== 'high');
+export function pickQuests(
+  category: GoalCategory, dailyMinutes: number, shift: number, mode: EnergyMode = 'normal',
+): QuestTemplate[] {
+  if (mode === 'rest') return restTemplates.map(({ title, detail, skill, minutes, reward, kind, energy }) =>
+    ({ title, detail, skill, minutes, reward, kind, energy }));
+
+  const templates = getPlan(category).quests;
+  const pool = templates.filter(({ energy }) => {
+    if (mode === 'low') return energy === 'low';
+    if (mode === 'high' || mode === 'focus') return energy === 'high' || energy === 'normal';
+    return dailyMinutes >= 45 || energy !== 'high';
+  });
   const offset = shift % pool.length;
   const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
   const budget = Math.max(10, dailyMinutes);
@@ -65,7 +76,7 @@ export function pickQuests(category: GoalCategory, dailyMinutes: number, shift: 
   if (selected.some(({ kind }) => kind === 'micro')) return selected;
 
   // Keep both the micro-quest guarantee and the budget when the rotated selection is full.
-  const micro = getPlan(category).quests[0];
+  const micro = templates[0];
   while (selected.length === 4 || remaining < micro.minutes) {
     remaining += selected.pop()!.minutes;
   }

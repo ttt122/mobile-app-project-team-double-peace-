@@ -14,8 +14,9 @@ type LifeBankContextValue = {
   error: string | null;
   busy: boolean;
   toast: Deposit | null;
+  read: <Result>(query: (service: LifeBankService) => Promise<Result>) => Promise<Result | null>;
   run: RunAction;
-  reload: () => void;
+  reload: () => Promise<void>;
   complete: (questId: number) => void;
 };
 
@@ -29,6 +30,11 @@ export function LifeBankProvider({ children }: PropsWithChildren) {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<Deposit | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const read = useCallback(async <Result,>(query: (api: LifeBankService) => Promise<Result>) => {
+    const api = await service.current;
+    return api ? query(api) : null;
+  }, []);
 
   const reload = useCallback(async () => {
     if (inFlight.current) return;
@@ -95,7 +101,7 @@ export function LifeBankProvider({ children }: PropsWithChildren) {
 
   return (
     <LifeBankContext.Provider value={{
-      state, status, error, busy, toast, run, reload,
+      state, status, error, busy, toast, read, run, reload,
       complete: (id) => { void run((api) => api.completeQuest(id), (deposit) => { if (deposit) setToast(deposit); }); },
     }}>
       {children}

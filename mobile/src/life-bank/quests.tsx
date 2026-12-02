@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -47,10 +47,12 @@ export function QuestDetails({ quest, onClose, onAwarded }: {
   const { run, busy, error } = useLifeBankProvider();
   const [confirmed, setConfirmed] = useState<number | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const confirmationInFlight = useRef(false);
   const open = quest.status === 'todo' || quest.status === 'active';
 
   async function confirm() {
-    if (busy || confirming) return;
+    if (busy || confirmationInFlight.current) return;
+    confirmationInFlight.current = true;
     setConfirming(true);
     try {
       await complete(quest.id, amount => {
@@ -58,6 +60,7 @@ export function QuestDetails({ quest, onClose, onAwarded }: {
         onAwarded(amount);
       });
     } finally {
+      confirmationInFlight.current = false;
       setConfirming(false);
     }
   }

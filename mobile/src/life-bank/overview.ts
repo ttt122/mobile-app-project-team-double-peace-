@@ -1,4 +1,5 @@
-import type { LedgerTotals, Quest, WalletTransaction } from '@/data/models';
+import type { StoreItem } from '@/constants/store-items';
+import type { LedgerTotals, Purchase, Quest, WalletTransaction } from '@/data/models';
 import type { LifeBankState } from '@/services/life-bank';
 
 export type Overview = {
@@ -9,6 +10,8 @@ export type Overview = {
   transactions: WalletTransaction[];
   earnedToday: number;
 };
+
+type DemoOverview = Overview & { purchases: Purchase[] };
 
 export const points = new Intl.NumberFormat('ja-JP');
 export const shortDate = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
@@ -29,7 +32,7 @@ const demoQuests = [
   { id: 4, title: 'コードを1行書く', skill: 'プログラミング基礎', detail: '昨日のコードを開いて、小さな変更を1つ加える。', minutes: 5, reward: 50 },
 ];
 
-export function makeDemo(): Overview {
+export function makeDemo(): DemoOverview {
   const now = new Date();
   const date = dayKey(now);
   const category = '技術・キャリア';
@@ -56,10 +59,32 @@ export function makeDemo(): Overview {
       skills: [{ name: 'プログラミング基礎' }, { name: 'データベース' }, { name: '英語・発信' }],
     }),
   }];
-  return { date, goals, quests, transactions, totals: { balance: 12480, totalEarned: 13280, totalSpent: 800 }, earnedToday: 50 };
+  return {
+    date, goals, quests, transactions, totals: { balance: 12480, totalEarned: 13280, totalSpent: 800 }, earnedToday: 50,
+    purchases: [{ id: 1, itemKey: 'plant-set', name: '観葉植物セット', price: 800, createdAt: earlier }],
+  };
 }
 
-export function completeDemoQuest(demo: Overview, id: number): Overview {
+function ledgerTotals(transactions: WalletTransaction[]): LedgerTotals {
+  return transactions.reduce<LedgerTotals>((result, item) => ({
+    balance: result.balance + item.amount,
+    totalEarned: result.totalEarned + Math.max(0, item.amount),
+    totalSpent: result.totalSpent + Math.max(0, -item.amount),
+  }), { balance: 0, totalEarned: 0, totalSpent: 0 });
+}
+
+export function buyDemoItem(demo: DemoOverview, item: StoreItem): DemoOverview {
+  if (demo.totals.balance < item.price) return demo;
+  const previousPurchase = demo.purchases.at(-1);
+  const purchase = { ...item, id: (previousPurchase?.id ?? 0) + 1, createdAt: Date.now() };
+  const transactions: WalletTransaction[] = [{
+    id: demo.transactions[0].id + 1, refKey: `demo:purchase:${purchase.id}`, type: 'purchase',
+    amount: -item.price, label: item.name, category: '', createdAt: purchase.createdAt,
+  }, ...demo.transactions];
+  return { ...demo, transactions, totals: ledgerTotals(transactions), purchases: [...demo.purchases, purchase] };
+}
+
+export function completeDemoQuest(demo: DemoOverview, id: number): DemoOverview {
   const quest = demo.quests.find(item => item.id === id);
   if (!quest || quest.status === 'done' || quest.status === 'skipped') return demo;
 
@@ -69,12 +94,6 @@ export function completeDemoQuest(demo: Overview, id: number): Overview {
     amount: quest.reward, label: quest.title, category: demo.goals[0].category, createdAt,
   }, ...demo.transactions];
 
-  const totals = transactions.reduce<LedgerTotals>((result, item) => ({
-    balance: result.balance + item.amount,
-    totalEarned: result.totalEarned + Math.max(0, item.amount),
-    totalSpent: result.totalSpent + Math.max(0, -item.amount),
-  }), { balance: 0, totalEarned: 0, totalSpent: 0 });
-
   const goals = demo.goals.map(goal => {
     if (goal.id !== quest.goalId) return goal;
     const progress = goal.progress;
@@ -82,7 +101,7 @@ export function completeDemoQuest(demo: Overview, id: number): Overview {
     return { ...goal, progress: { ...progress, done, earned: progress.earned + quest.reward, percent: Math.round(done / progress.total * 100) } };
   });
   return {
-    ...demo, totals, transactions, goals, earnedToday: demo.earnedToday + quest.reward,
+    ...demo, totals: ledgerTotals(transactions), transactions, goals, earnedToday: demo.earnedToday + quest.reward,
     quests: demo.quests.map(item => item.id === id ? { ...item, status: 'done', completedAt: createdAt } : item),
   };
 }

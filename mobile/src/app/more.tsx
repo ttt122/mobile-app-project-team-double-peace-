@@ -101,7 +101,7 @@ export default function MoreScreen() {
           description="操作を試せます。サンプル内の操作は端末内データに反映されません。" />
           : <Copy variant="sm" muted>ブラウザーではサンプルの通帳とクエストを表示しています。</Copy>}
       </Card>
-      {state && <>
+      {!demo && state && <>
         {displayedPlan && (
           <>
             <GoalPlan goal={displayedPlan} />

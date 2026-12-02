@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AccessibilityInfo, PermissionsAndroid, Platform, Vibration } from 'react-native';
 
+import type { StoreItem } from '@/constants/store-items';
+import type { Purchase } from '@/data/models';
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
-import { completeDemoQuest, makeDemo, type Overview } from './overview';
+import { buyDemoItem, completeDemoQuest, makeDemo, type Overview } from './overview';
 
 type Session = {
   demo: boolean;
@@ -18,6 +20,8 @@ type Session = {
   setHaptics: (value: boolean) => void;
   reducedMotion: boolean;
   complete: (id: number, onSuccess: (amount: number) => void) => Promise<void>;
+  samplePurchases: Purchase[];
+  purchaseSample: (item: StoreItem) => boolean;
 };
 
 const SessionContext = createContext<Session | null>(null);
@@ -102,10 +106,20 @@ export function LifeBankSession({ children }: PropsWithChildren) {
     showConfirmation(next.transactions[0].amount);
   }
 
+  function purchaseSample(item: StoreItem) {
+    if (!demo) return false;
+    const next = buyDemoItem(sampleRef.current, item);
+    if (next === sampleRef.current) return false;
+    sampleRef.current = next;
+    setSample(next);
+    return true;
+  }
+
   return (
     <SessionContext.Provider value={{
       demo, canUseLocalData, overview, error: demo ? null : source.error, refreshing, refresh, setDemo,
       balanceVisible, setBalanceVisible, haptics, setHaptics, reducedMotion, complete,
+      samplePurchases: sample.purchases, purchaseSample,
     }}>
       {children}
     </SessionContext.Provider>

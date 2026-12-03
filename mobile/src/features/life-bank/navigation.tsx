@@ -57,8 +57,9 @@ export function LifeBankNavigation() {
         </View>
       )}>
       {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />)}
-      <Tabs.Screen name="explore" options={{ href: null }} />
-    </Tabs>
+<Tabs.Screen name="explore" options={{ href: null }} />
+<Tabs.Screen name="auth-test" options={{ title: 'Googleログイン' }} />
+</Tabs>
   );
 }
 

@@ -91,6 +91,17 @@ export default function MoreScreen() {
   return (
     <Page title="設定" scrollRef={scroll} showWithoutData>
       <Card>
+  <SectionTitle>アカウント</SectionTitle>
+  <Copy variant="sm" muted>
+    Googleアカウントでログインできます。
+  </Copy>
+  <Action
+    label="Googleログインのテスト"
+    tone="outline"
+    onPress={() => router.push('/auth-test')}
+  />
+</Card>
+      <Card>
         <SectionTitle>表示と操作</SectionTitle>
         <Toggle value={balanceVisible} label="ポイント残高を表示" description="通帳と明細のポイント表示を切り替えます。" onChange={setBalanceVisible} />
         {canUseLocalData && <Toggle value={haptics} label="触覚フィードバック" description="対応端末でクエストの達成時に振動します。" onChange={setHaptics} />}

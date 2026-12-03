@@ -1,2 +1,2 @@
-# mobile-app-project-team-dabble-peace-
+# mobile-app-project-team-double-peace-
 Cross-platform mobile application

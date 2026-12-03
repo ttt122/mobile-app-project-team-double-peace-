@@ -4,6 +4,7 @@ import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Card, Field, Action as Choice, styles as form } from '@/features/life-bank/ui';
+import { TimerShortcut } from '@/life-bank/focus-timer';
 import { Action, Ring, type ToastMessage } from '@/life-bank/interactions';
 import { formatYen, type Overview } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
@@ -39,6 +40,7 @@ export default function QuestsScreen() {
           </View>
           <Ring total={pending.length + completed.length} count={completed.length} size={68} />
         </View>
+        <View style={styles.timer}><TimerShortcut /></View>
         {quests.length === 0 && <Empty title="今日のクエストはありません" icon="quests" />}
         {pending.length > 0 && <View style={styles.section}>
           <SectionHeader title="取り組むクエスト" />
@@ -96,6 +98,7 @@ function CustomQuestForm({ goals, onSuccess }: { goals: Overview['goals']; onSuc
 }
 
 const styles = StyleSheet.create({
+  timer: { flexDirection: 'row', backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.goldLine, borderRadius: corner.control, overflow: 'hidden' },
   section: { gap: gap(2) },
   summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: palette.surface, borderWidth: 1,
     borderColor: palette.line, borderRadius: corner.panel, padding: gap(4) },

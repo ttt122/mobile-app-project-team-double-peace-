@@ -9,7 +9,7 @@ import { gap, motion, palette } from '@/life-bank/theme';
 import { layout } from '@/theme/tokens';
 
 const tabs = [
-  { name: 'index', label: '通帳', icon: 'book' },
+  { name: 'index', label: '口座', icon: 'book' },
   { name: 'quests', label: 'クエスト', icon: 'quests' },
   { name: 'bank', label: '明細', icon: 'history' },
   { name: 'skills', label: '目標', icon: 'skills' },

@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 
 import { Action, Ring } from '@/life-bank/interactions';
-import { Passbook, TransactionList } from '@/life-bank/ledger';
+import { Passbook, TransactionDetails, TransactionList } from '@/life-bank/ledger';
 import { shortDate } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestList } from '@/life-bank/quests';
@@ -15,6 +16,8 @@ import { nextAction } from '@/services/plans';
 export default function HomeScreen() {
   const { overview, setDemo, demo } = useLifeBank();
   const { run, busy } = useLifeBankProvider();
+  const [selectedId, setSelectedId] = useState<number>();
+  const selected = overview?.transactions.find(item => item.id === selectedId);
   const date = overview ? new Date(`${overview.date}T12:00:00`) : null;
   const quests = overview?.quests ?? [];
   const active = quests.filter(quest => quest.status !== 'skipped');
@@ -23,9 +26,16 @@ export default function HomeScreen() {
   const preview = next ? [next, ...active.filter(quest => quest.id !== next.id)].slice(0, 2) : active.slice(0, 2);
 
   return (
-    <Page title="通帳" description={date ? shortDate.format(date) : undefined}>
+    <Page title="口座照会" description={date ? shortDate.format(date) : undefined}>
       {overview && <>
         <Passbook overview={overview} />
+        <Text style={styles.caption}>表示金額はアプリ内の架空資産です。換金できません。</Text>
+        <View style={styles.section}>
+          <SectionHeader title="最近の入出金" />
+          {overview.transactions.length > 0
+            ? <TransactionList transactions={overview.transactions.slice(0, 3)} onSelect={item => setSelectedId(item.id)} />
+            : <Text style={typography.muted}>クエストを達成すると、ここに入金が記録されます。</Text>}
+        </View>
         <View style={styles.section}>
           <SectionHeader title="今日のクエスト" action={active.length ? 'すべて見る' : undefined}
             onPress={() => router.navigate('/quests')} />
@@ -50,13 +60,7 @@ export default function HomeScreen() {
         {!demo && overview.goals.some(goal => goal.status === 'active') &&
           <Action label="タスクを追加" disabled={busy} onPress={() => { void run(api => api.addTasks()); }} />}
         {overview.goals.length > 0 && <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />}
-        {overview.transactions.length > 0 && (
-          <View style={styles.section}>
-            <SectionHeader title="最近の明細" action="すべて見る" onPress={() => router.navigate('/bank')} />
-            <TransactionList transactions={overview.transactions.slice(0, 2)} />
-          </View>
-        )}
-        <Text style={styles.caption}>表示金額はアプリ内の架空資産です。換金できません。</Text>
+        {selected && <TransactionDetails transaction={selected} onClose={() => setSelectedId(undefined)} />}
       </>}
     </Page>
   );
@@ -68,5 +72,5 @@ const styles = StyleSheet.create({
     borderRadius: corner.panel, overflow: 'hidden' },
   progress: { flexDirection: 'row', gap: gap(3), alignItems: 'center', paddingHorizontal: gap(4), paddingVertical: gap(2) },
   progressText: { flex: 1, gap: 2 },
-  caption: { ...typography.small, textAlign: 'center' },
+  caption: { ...typography.small, marginTop: -gap(3) },
 });

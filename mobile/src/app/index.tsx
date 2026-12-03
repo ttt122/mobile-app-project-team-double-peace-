@@ -29,12 +29,12 @@ export default function HomeScreen() {
     <Page title="口座照会" description={date ? shortDate.format(date) : undefined}>
       {overview && <>
         <Passbook overview={overview} />
+        <Text style={styles.caption}>表示金額はアプリ内の架空資産です。換金できません。</Text>
         <View style={styles.section}>
           <SectionHeader title="最近の入出金" />
           {overview.transactions.length > 0
             ? <TransactionList transactions={overview.transactions.slice(0, 3)} onSelect={item => setSelectedId(item.id)} />
             : <Text style={typography.muted}>クエストを達成すると、ここに入金が記録されます。</Text>}
-          {selected && <TransactionDetails transaction={selected} onClose={() => setSelectedId(undefined)} />}
         </View>
         <View style={styles.section}>
           <SectionHeader title="今日のクエスト" action={active.length ? 'すべて見る' : undefined}
@@ -60,6 +60,7 @@ export default function HomeScreen() {
         {!demo && overview.goals.some(goal => goal.status === 'active') &&
           <Action label="タスクを追加" disabled={busy} onPress={() => { void run(api => api.addTasks()); }} />}
         {overview.goals.length > 0 && <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />}
+        {selected && <TransactionDetails transaction={selected} onClose={() => setSelectedId(undefined)} />}
       </>}
     </Page>
   );
@@ -71,4 +72,5 @@ const styles = StyleSheet.create({
     borderRadius: corner.panel, overflow: 'hidden' },
   progress: { flexDirection: 'row', gap: gap(3), alignItems: 'center', paddingHorizontal: gap(4), paddingVertical: gap(2) },
   progressText: { flex: 1, gap: 2 },
+  caption: { ...typography.small, marginTop: -gap(3) },
 });

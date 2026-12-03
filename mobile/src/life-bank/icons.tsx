@@ -10,6 +10,7 @@ const icons = {
   history: { ios: 'list.bullet.rectangle', android: 'receipt_long', web: 'receipt_long' },
   skills: { ios: 'point.3.connected.trianglepath.dotted', android: 'account_tree', web: 'account_tree' },
   store: { ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' },
+  stocks: { ios: 'chart.line.uptrend.xyaxis', android: 'show_chart', web: 'show_chart' },
   settings: { ios: 'gearshape', android: 'settings', web: 'settings' },
   eye: { ios: 'eye', android: 'visibility', web: 'visibility' },
   eyeOff: { ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' },

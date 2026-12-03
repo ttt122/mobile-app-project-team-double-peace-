@@ -1,54 +1,98 @@
-import { useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { storeItems, type StoreItem, type StoreItemKey } from '@/constants/store-items';
+import type { Purchase } from '@/data/models';
+import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Icon, type IconName } from '@/life-bank/icons';
-import { BottomSheet, Press } from '@/life-bank/interactions';
+import { Action, BottomSheet, Press } from '@/life-bank/interactions';
 import { Metric } from '@/life-bank/ledger';
-import { amountNumber } from '@/life-bank/overview';
+import { amountNumber, formatYen, yenUnit } from '@/life-bank/overview';
 import { Page, SectionHeader } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
 
-const catalogue = [
-  { name: '観葉植物セット', price: 800, icon: 'leaf' },
-  { name: 'アバター：ビジネススーツ', price: 1500, icon: 'shirt' },
-  { name: 'ゴールドテーマ', price: 2000, icon: 'star' },
-  { name: '理想の仕事部屋', price: 3000, icon: 'desk' },
-  { name: 'エルゴノミクスチェア', price: 5000, icon: 'chair' },
-  { name: 'コンパクトカー', price: 30000, icon: 'car' },
-  { name: '仮想世界の土地', price: 50000, icon: 'land' },
-  { name: '高級住宅（仮想）', price: 100000, icon: 'home' },
-] as const satisfies readonly { name: string; price: number; icon: IconName }[];
+const icons: Record<StoreItemKey, IconName> = {
+  'plant-set': 'leaf', 'business-suit': 'shirt', 'gold-theme': 'star', 'dream-office': 'desk',
+  'ergonomic-chair': 'chair', 'compact-car': 'car', 'virtual-land': 'land', 'luxury-home': 'home',
+};
 
 export default function StoreScreen() {
-  const { overview } = useLifeBank();
-  const [selected, setSelected] = useState<(typeof catalogue)[number]>();
+  const { overview, demo, samplePurchases, purchaseSample } = useLifeBank();
+  const { read, run, busy, state } = useLifeBankProvider();
+  const [selected, setSelected] = useState<StoreItem>();
+  const [nativePurchases, setNativePurchases] = useState<Purchase[]>([]);
+  const [readError, setReadError] = useState(false);
+  const [purchased, setPurchased] = useState(false);
+  const purchases = demo ? samplePurchases : nativePurchases;
+  const owned = new Map<string, { name: string; count: number }>();
+  for (const { itemKey, name } of purchases) {
+    owned.set(itemKey, { name, count: (owned.get(itemKey)?.count ?? 0) + 1 });
+  }
+  const balance = overview?.totals.balance;
+  const shortfall = selected && balance !== undefined ? Math.max(0, selected.price - balance) : 0;
+
+  useFocusEffect(useCallback(() => {
+    if (demo || !state) return;
+    let current = true;
+    void read(api => api.getStore()).then(snapshot => {
+      if (current && snapshot) {
+        setNativePurchases(snapshot.purchases);
+        setReadError(false);
+      }
+    }).catch(() => { if (current) setReadError(true); });
+    return () => { current = false; };
+  }, [demo, read, state]));
+
+  function buy(item: StoreItem) {
+    if (balance === undefined || balance < item.price || busy) return;
+    if (demo) {
+      setPurchased(purchaseSample(item));
+      return;
+    }
+    void run(api => api.buyItem(item.itemKey), purchase => {
+      setNativePurchases(previous => previous.some(row => row.id === purchase.id) ? previous : [...previous, purchase]);
+      setPurchased(true);
+    });
+  }
+
   return (
     <>
       <Page title="ストア" description="アプリ内の仮想アイテム">
-        {overview && <View style={styles.balance}><Metric label="口座残高" value={overview.totals.balance} /></View>}
+        {overview && <View style={styles.balance}><Metric label="残高" value={overview.totals.balance} /></View>}
         <View style={styles.section}>
           <SectionHeader title="アイテム一覧" />
           <View style={styles.list}>
-            {catalogue.map((item, index) => <Press key={item.name} onPress={() => setSelected(item)}
+            {storeItems.map((item, index) => <Press key={item.itemKey} onPress={() => { setPurchased(false); setSelected(item); }}
               style={[styles.row, index > 0 && styles.divider]}>
-              <View style={styles.itemIcon}><Icon name={item.icon} size={21} color={palette.goldInk} /></View>
+              <View style={styles.itemIcon}><Icon name={icons[item.itemKey]} size={21} color={palette.goldInk} /></View>
               <Text style={[typography.strong, styles.title]}>{item.name}</Text>
-              <Text style={styles.price}>{amountNumber.format(item.price)}<Text style={typography.small}> 円</Text></Text>
+              <Text style={styles.price}>{amountNumber.format(item.price)}<Text style={typography.small}>{yenUnit}</Text></Text>
               <Icon name="chevron" size={14} color={palette.goldInk} />
             </Press>)}
           </View>
         </View>
+        <View style={styles.section}>
+          <SectionHeader title="所有アイテム" />
+          {!demo && readError ? <Text accessibilityRole="alert" style={typography.muted}>所有アイテムを読み込めませんでした。</Text>
+            : owned.size === 0 ? <Text style={typography.muted}>所有アイテムはありません。</Text>
+              : Array.from(owned, ([key, { name, count }]) =>
+                <Text key={key} style={typography.body}>{name} ×{count}</Text>)}
+        </View>
       </Page>
       {selected && <BottomSheet title={selected.name} onClose={() => setSelected(undefined)}>
         <View style={styles.detail}>
-          <Icon name={selected.icon} size={25} color={palette.goldInk} />
+          <Icon name={icons[selected.itemKey]} size={25} color={palette.goldInk} />
           <View style={styles.title}>
-            <Text style={typography.small}>価格（アプリ内通貨）</Text>
-            <Text style={[typography.section, styles.detailPrice]}>{amountNumber.format(selected.price)} 円</Text>
+            <Text style={typography.small}>価格</Text>
+            <Text style={[typography.section, styles.detailPrice]}>{formatYen(selected.price)}</Text>
           </View>
         </View>
-        <Text style={typography.muted}>現在はアイテムの詳細を確認できます。</Text>
+        {purchased && <Text accessibilityLiveRegion="polite" style={typography.strong}>購入しました</Text>}
+        {shortfall > 0 && <Text style={typography.muted}>残高不足です（あと{formatYen(shortfall)}必要です）。</Text>}
+        <Action label="購入する" kind="primary" disabled={busy || balance === undefined || shortfall > 0}
+          onPress={() => buy(selected)} />
       </BottomSheet>}
     </>
   );

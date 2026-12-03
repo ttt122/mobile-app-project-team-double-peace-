@@ -6,7 +6,7 @@ import { componentSizes } from '@/theme/tokens';
 import { TimerShortcut } from './focus-timer';
 import { Icon } from './icons';
 import { BottomSheet, Count, IconButton, Press } from './interactions';
-import { amountNumber, transactionDate, type Overview } from './overview';
+import { amountNumber, formatYen, transactionDate, yenUnit, type Overview } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 
@@ -28,11 +28,11 @@ export function Passbook({ overview }: { overview: Overview }) {
             label={balanceVisible ? '残高を隠す' : '残高を表示する'} onPress={() => setBalanceVisible(!balanceVisible)} />
         </View>
         <Text style={typography.muted}>現在の残高</Text>
-        <View accessible accessibilityLabel={balanceVisible ? `残高 ${amountNumber.format(totals.balance)}円` : '残高は非表示'}
+        <View accessible accessibilityLabel={balanceVisible ? `残高 ${formatYen(totals.balance)}` : '残高は非表示'}
           style={styles.amountRow}>
           {balanceVisible ? <Count value={totals.balance} style={[typography.number, styles.amount]} /> :
             <Text style={[typography.number, styles.amount]}>••••</Text>}
-          <Text style={styles.unit}>円</Text>
+          <Text style={styles.unit}>{yenUnit}</Text>
         </View>
       </View>
       <View style={styles.metrics}>
@@ -58,7 +58,7 @@ export function Metric({ label, value, prefix = '' }: { label: string; value: nu
     <View style={styles.metric}>
       <Text style={typography.small}>{label}</Text>
       <Text style={[typography.number, styles.metricValue]}>
-        {balanceVisible ? prefix + amountNumber.format(value) : '••••'}<Text style={styles.metricUnit}> 円</Text>
+        {balanceVisible ? prefix + amountNumber.format(value) : '••••'}<Text style={styles.metricUnit}>{yenUnit}</Text>
       </Text>
     </View>
   );
@@ -76,7 +76,7 @@ export function TransactionDetails({ transaction, onClose }: { transaction: Wall
       <View style={styles.detail}>
         <Text style={typography.small}>{transaction.type === 'deposit' ? '入金額' : '出金額'}</Text>
         <Text style={[typography.number, styles.detailAmount]}>
-          {balanceVisible ? signedAmount(transaction) : '••••'}<Text style={typography.small}> 円</Text>
+          {balanceVisible ? signedAmount(transaction) : '••••'}<Text style={typography.small}>{yenUnit}</Text>
         </Text>
       </View>
     </BottomSheet>
@@ -104,7 +104,7 @@ export function TransactionList({ transactions, onSelect }: {
               <Text style={typography.small}>{secondary}</Text>
             </View>
             <Text style={[typography.number, styles.transactionAmount, deposit && styles.depositText]}>
-              {balanceVisible ? amount : '••••'}<Text style={styles.metricUnit}> 円</Text>
+              {balanceVisible ? amount : '••••'}<Text style={styles.metricUnit}>{yenUnit}</Text>
             </Text>
             {onSelect && <Icon name="chevron" size={14} color={palette.goldInk} />}
           </>

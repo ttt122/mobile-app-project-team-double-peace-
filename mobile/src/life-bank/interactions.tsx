@@ -1,9 +1,10 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import {
-  AccessibilityInfo, Animated, Easing, Modal, PanResponder, Platform, Pressable, StyleSheet, Switch, Text,
+  AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, StyleSheet, Switch, Text,
   TextInput, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
+import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './icons';
@@ -261,7 +262,7 @@ export function BottomSheet({ title, onClose, children }: PropsWithChildren<{ ti
 
   return (
     <Modal transparent visible onRequestClose={dismiss} animationType="none" statusBarTranslucent navigationBarTranslucent>
-      <View style={styles.modal}>
+      <GestureHandlerRootView style={styles.modal}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: progress }]} />
         <Pressable accessible={false} importantForAccessibility="no" onPress={dismiss} style={StyleSheet.absoluteFill} />
         <Animated.View accessibilityViewIsModal style={[styles.sheet, {
@@ -275,7 +276,7 @@ export function BottomSheet({ title, onClose, children }: PropsWithChildren<{ ti
           </View>
           {children}
         </Animated.View>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -284,37 +285,35 @@ export function SwipeConfirm({ onConfirm, disabled = false }: { onConfirm: () =>
   const { reducedMotion } = useLifeBank();
   const [width, setWidth] = useState(0);
   const [position] = useState(() => new Animated.Value(0));
-  const [shake] = useState(() => new Animated.Value(0));
-  const distance = Math.max(1, width - 50);
+  const distance = Math.max(0, width - 52);
 
-  const drag = PanResponder.create({
-    onMoveShouldSetPanResponder: (_, gesture) => !disabled && gesture.dx > 6 && gesture.dx > Math.abs(gesture.dy),
-    onPanResponderGrant: () => { position.stopAnimation(); shake.stopAnimation(); shake.setValue(0); },
-    onPanResponderMove: (_, gesture) => position.setValue(Math.max(0, Math.min(distance, gesture.dx))),
-    onPanResponderRelease: (_, gesture) => {
-      if (gesture.dx >= distance * 0.82) {
-        position.setValue(distance);
-        onConfirm();
-        return;
-      }
+  const drag = usePanGesture({
+    enabled: !disabled && distance > 0,
+    disableReanimated: true,
+    activeOffsetX: 8,
+    failOffsetY: [-16, 16],
+    maxPointers: 1,
+    onActivate: () => position.stopAnimation(),
+    onUpdate: ({ translationX }) => position.setValue(Math.max(0, Math.min(distance, translationX))),
+    onDeactivate: ({ canceled, translationX }) => {
       animate(position, 0, reducedMotion ? 0 : motion.press).start();
-      if (!reducedMotion && gesture.dx > 15) {
-        Animated.sequence([animate(shake, -4, 50), animate(shake, 4, 65), animate(shake, 0, 85)]).start();
-      }
+      if (!disabled && !canceled && translationX >= distance * 0.82) onConfirm();
     },
-    onPanResponderTerminate: () => animate(position, 0, reducedMotion ? 0 : motion.press).start(),
   });
 
   return (
     <View style={styles.confirmBlock}>
-      <Animated.View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-        onLayout={event => setWidth(event.nativeEvent.layout.width)}
-        style={[styles.swipeRail, Platform.OS === 'web' && styles.webSwipe, { transform: [{ translateX: shake }] }]} {...drag.panHandlers}>
-        <Text style={[typography.strong, styles.swipeLabel]}>スワイプして達成</Text>
-        <Animated.View pointerEvents="none" style={[styles.swipeThumb, { transform: [{ translateX: position }] }]}>
-          <Icon name="arrow" color={palette.surface} />
-        </Animated.View>
-      </Animated.View>
+      <GestureDetector gesture={drag} touchAction="pan-y" userSelect="none">
+        <View collapsable={false} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          testID="quest-swipe-track" onLayout={event => setWidth(event.nativeEvent.layout.width)} style={styles.swipeRail}>
+          <View pointerEvents="none" style={styles.swipeContent}>
+            <Text style={[typography.strong, styles.swipeLabel]}>スワイプして達成</Text>
+            <Animated.View style={[styles.swipeThumb, { transform: [{ translateX: position }] }]}>
+              <Icon name="arrow" color={palette.surface} />
+            </Animated.View>
+          </View>
+        </View>
+      </GestureDetector>
       <Action label="ボタンで達成する" onPress={onConfirm} kind="text" disabled={disabled} />
     </View>
   );
@@ -375,8 +374,8 @@ const styles = StyleSheet.create({
     backgroundColor: palette.surface, paddingHorizontal: gap(5), paddingTop: gap(3) },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: gap(2), marginBottom: gap(2) },
   confirmBlock: { gap: gap(1), marginTop: gap(5) },
-  swipeRail: { height: 52, borderRadius: corner.control, justifyContent: 'center', paddingHorizontal: 52, backgroundColor: palette.goldSoft },
-  webSwipe: { touchAction: 'pan-y', userSelect: 'none' },
+  swipeRail: { height: 52, borderRadius: corner.control, backgroundColor: palette.goldSoft },
+  swipeContent: { flex: 1, justifyContent: 'center', paddingHorizontal: 52 },
   swipeLabel: { color: palette.goldInk, textAlign: 'center' },
   swipeThumb: { position: 'absolute', width: 44, height: 44, left: 4, top: 4, borderRadius: corner.control,
     backgroundColor: palette.solid, justifyContent: 'center', alignItems: 'center' },

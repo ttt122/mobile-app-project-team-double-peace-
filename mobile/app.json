@@ -1,16 +1,18 @@
 {
   "expo": {
-    "name": "mobile",
+    "name": "ドパ覚醒",
     "slug": "mobile",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mobile",
+    "scheme": "dabblepeace-lifebank",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.dabblepeace.lifebank",
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.dabblepeace.lifebank",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -33,7 +35,9 @@
           "imageWidth": 76
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-web-browser",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

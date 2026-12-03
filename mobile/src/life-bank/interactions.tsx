@@ -8,7 +8,7 @@ import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './icons';
-import { points } from './overview';
+import { amountNumber } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, motion, palette, typography } from './theme';
 import { layout, overlay } from '@/theme/tokens';
@@ -104,7 +104,7 @@ export function Count({ value, style }: { value: number; style?: StyleProp<TextS
     return () => cancelAnimationFrame(frame);
   }, [reducedMotion, value]));
 
-  return <Text style={style} accessible={false} accessibilityElementsHidden importantForAccessibility="no">{points.format(number)}</Text>;
+  return <Text style={style} accessible={false} accessibilityElementsHidden importantForAccessibility="no">{amountNumber.format(number)}</Text>;
 }
 
 export function Ring({ count, total, size = 52 }: { count: number; total: number; size?: number }) {

@@ -5,7 +5,7 @@ import type { WalletTransaction } from '@/data/models';
 import { componentSizes } from '@/theme/tokens';
 import { Icon } from './icons';
 import { Count, IconButton, Press } from './interactions';
-import { points, transactionDate, type Overview } from './overview';
+import { amountNumber, formatYen, transactionDate, yenUnit, type Overview } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 
@@ -23,12 +23,12 @@ export function Passbook({ overview }: { overview: Overview }) {
           <IconButton icon={balanceVisible ? 'eye' : 'eyeOff'}
             label={balanceVisible ? '残高を隠す' : '残高を表示する'} onPress={() => setBalanceVisible(!balanceVisible)} />
         </View>
-        <Text style={typography.muted}>ポイント残高</Text>
-        <View accessible accessibilityLabel={balanceVisible ? `残高 ${points.format(totals.balance)}ポイント` : '残高は非表示'}
+        <Text style={typography.muted}>残高</Text>
+        <View accessible accessibilityLabel={balanceVisible ? `残高 ${formatYen(totals.balance)}` : '残高は非表示'}
           style={styles.amountRow}>
           {balanceVisible ? <Count value={totals.balance} style={[typography.number, styles.amount]} /> :
             <Text style={[typography.number, styles.amount]}>••••</Text>}
-          <Text style={styles.unit}>pt</Text>
+          <Text style={styles.unit}>{yenUnit}</Text>
         </View>
         <View style={styles.metrics}>
           <Metric label="本日の獲得" value={earnedToday} prefix="+" />
@@ -37,7 +37,7 @@ export function Passbook({ overview }: { overview: Overview }) {
         </View>
       </View>
       <Press style={styles.detailsButton} onPress={() => router.navigate('/bank')}>
-        <Text style={styles.detailsLabel}>ポイント明細を見る</Text>
+        <Text style={styles.detailsLabel}>入出金明細を見る</Text>
         <Icon name="arrow" color={palette.goldInk} size={17} />
       </Press>
     </View>
@@ -50,7 +50,7 @@ export function Metric({ label, value, prefix = '' }: { label: string; value: nu
     <View style={styles.metric}>
       <Text style={typography.small}>{label}</Text>
       <Text style={[typography.number, styles.metricValue]}>
-        {balanceVisible ? prefix + points.format(value) : '••••'}<Text style={styles.metricUnit}> pt</Text>
+        {balanceVisible ? prefix + amountNumber.format(value) : '••••'}<Text style={styles.metricUnit}>{yenUnit}</Text>
       </Text>
     </View>
   );
@@ -66,7 +66,7 @@ export function TransactionList({ transactions, onSelect }: {
       {transactions.map((transaction, index) => {
         const deposit = transaction.type === 'deposit';
         const secondary = [transactionDate.format(transaction.createdAt), transaction.category].filter(Boolean).join(' ・ ');
-        const amount = (deposit ? '+' : '−') + points.format(Math.abs(transaction.amount));
+        const amount = (deposit ? '+' : '−') + amountNumber.format(Math.abs(transaction.amount));
         const content = (
           <>
             <View style={[styles.transactionIcon, deposit && styles.depositIcon]}>
@@ -77,7 +77,7 @@ export function TransactionList({ transactions, onSelect }: {
               <Text style={typography.small}>{secondary}</Text>
             </View>
             <Text style={[typography.number, styles.transactionAmount, deposit && styles.depositText]}>
-              {balanceVisible ? amount : '••••'}<Text style={styles.metricUnit}> pt</Text>
+              {balanceVisible ? amount : '••••'}<Text style={styles.metricUnit}>{yenUnit}</Text>
             </Text>
             {onSelect && <Icon name="chevron" size={14} color={palette.goldInk} />}
           </>

@@ -8,7 +8,7 @@ import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Icon, type IconName } from '@/life-bank/icons';
 import { Action, BottomSheet, Press } from '@/life-bank/interactions';
 import { Metric } from '@/life-bank/ledger';
-import { points } from '@/life-bank/overview';
+import { amountNumber, formatYen, yenUnit } from '@/life-bank/overview';
 import { Page, SectionHeader } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
@@ -60,7 +60,7 @@ export default function StoreScreen() {
   return (
     <>
       <Page title="ストア" description="アプリ内の仮想アイテム">
-        {overview && <View style={styles.balance}><Metric label="ポイント残高" value={overview.totals.balance} /></View>}
+        {overview && <View style={styles.balance}><Metric label="残高" value={overview.totals.balance} /></View>}
         <View style={styles.section}>
           <SectionHeader title="アイテム一覧" />
           <View style={styles.list}>
@@ -68,7 +68,7 @@ export default function StoreScreen() {
               style={[styles.row, index > 0 && styles.divider]}>
               <View style={styles.itemIcon}><Icon name={icons[item.itemKey]} size={21} color={palette.goldInk} /></View>
               <Text style={[typography.strong, styles.title]}>{item.name}</Text>
-              <Text style={styles.price}>{points.format(item.price)}<Text style={typography.small}> pt</Text></Text>
+              <Text style={styles.price}>{amountNumber.format(item.price)}<Text style={typography.small}>{yenUnit}</Text></Text>
               <Icon name="chevron" size={14} color={palette.goldInk} />
             </Press>)}
           </View>
@@ -85,12 +85,12 @@ export default function StoreScreen() {
         <View style={styles.detail}>
           <Icon name={icons[selected.itemKey]} size={25} color={palette.goldInk} />
           <View style={styles.title}>
-            <Text style={typography.small}>必要なポイント</Text>
-            <Text style={[typography.section, styles.detailPrice]}>{points.format(selected.price)} pt</Text>
+            <Text style={typography.small}>価格</Text>
+            <Text style={[typography.section, styles.detailPrice]}>{formatYen(selected.price)}</Text>
           </View>
         </View>
         {purchased && <Text accessibilityLiveRegion="polite" style={typography.strong}>購入しました</Text>}
-        {shortfall > 0 && <Text style={typography.muted}>ポイントがあと {points.format(shortfall)} pt 必要です。</Text>}
+        {shortfall > 0 && <Text style={typography.muted}>残高不足です（あと{formatYen(shortfall)}必要です）。</Text>}
         <Action label="購入する" kind="primary" disabled={busy || balance === undefined || shortfall > 0}
           onPress={() => buy(selected)} />
       </BottomSheet>}

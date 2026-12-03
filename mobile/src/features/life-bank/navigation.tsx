@@ -14,6 +14,7 @@ const tabs = [
   { name: 'bank', label: '明細', icon: 'history' },
   { name: 'skills', label: '目標', icon: 'skills' },
   { name: 'store', label: 'ストア', icon: 'store' },
+  { name: 'stocks', label: '株', icon: 'stocks' },
   { name: 'more', label: '設定', icon: 'settings' },
 ] as const satisfies readonly { name: string; label: string; icon: IconName }[];
 

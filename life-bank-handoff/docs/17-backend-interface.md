@@ -335,3 +335,12 @@ buyItem(itemKey: string): Promise<Purchase>
 | `quests` | `getSkillProgress(goalId: number): Promise<{skill: string; total: number; done: number}[]>`（当該目標の全日付、スキル名でグループ化、並び順未指定）。 |
 
 既存の接続点は §6 を参照。ドーナツ、14日バー、スキル・ストア画面、および6タブの接続はフロントエンド担当範囲。
+
+## 9. 総資産ランキング
+
+下部の「株」タブから表示する。総資産は、利用者が参加・更新操作をした時点の端末内台帳の残高（架空資産、円表示）。保存済みの残高を共有するため、別端末の合算や自動更新は行わない。端末内台帳をサーバーで照合していないため、ランキングは参考情報として扱う。
+
+- `loadAssetLeaderboard(signal?: AbortSignal): Promise<AssetRank[] | null>` はログイン済みの場合に上位50件と圏外の自分の行を取得し、未ログインの場合に `null` を返す。`AssetRank` は `position: number`、`participant: string`（匿名の参加番号）、`totalAssets: number`、`isMe: boolean`。同額は同順位。ランキングの RPC が未設定なら `LeaderboardUnavailableError`。通信や認証のエラーは reject する。
+- `publishAssetTotal(totalAssets: number): Promise<void>` は0以上の安全な整数を自分のアカウントに登録・更新する。`withdrawAssetTotal(): Promise<void>` は自分の行を削除する。どちらも失敗時は reject する。ログアウトだけでは共有済みの行は残るため、掲載を止める場合は「参加を取り消す」を使う。
+- Supabase は認証IDと残高を非公開スキーマに保存する。ランキングの応答にメール、氏名、認証IDは含まれない。サンプルモードと実データの行を表示できない状態では、画面に「サンプルランキング」と明記して架空の15行を表示する。架空の行は画面用データで、Supabaseには登録しない。
+- 接続先のSupabaseで `supabase/migrations/20261203023702_asset_leaderboard.sql` の適用が必要。`life_bank_rank_private` は Data API の公開対象に追加しない。`supabase/tests/asset_leaderboard.sql` は空の検証用DBで `psql -v ON_ERROR_STOP=1 -f` に渡す。Googleログインは既存のDevelopment Buildを使う。

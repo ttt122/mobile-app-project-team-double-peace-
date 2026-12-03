@@ -4,8 +4,9 @@ import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Card, Field, Action as Choice, styles as form } from '@/features/life-bank/ui';
+import { TimerShortcut } from '@/life-bank/focus-timer';
 import { Action, Ring, type ToastMessage } from '@/life-bank/interactions';
-import { points, type Overview } from '@/life-bank/overview';
+import { amountNumber, type Overview } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestDetails, QuestList } from '@/life-bank/quests';
 import { useLifeBank } from '@/life-bank/session';
@@ -39,6 +40,7 @@ export default function QuestsScreen() {
           </View>
           <Ring total={pending.length + completed.length} count={completed.length} size={68} />
         </View>
+        <View style={styles.timer}><TimerShortcut /></View>
         {quests.length === 0 && <Empty title="今日のクエストはありません" icon="quests" />}
         {pending.length > 0 && <View style={styles.section}>
           <SectionHeader title="取り組むクエスト" />
@@ -61,7 +63,7 @@ export default function QuestsScreen() {
       </Page>
       {current && <QuestDetails key={`${demo}-${current.id}`} quest={current} onClose={closeDetails} onAwarded={amount => {
         setMessage({
-          label: `+${points.format(amount)} pt を獲得`,
+          label: `+${amountNumber.format(amount)}円を獲得`,
           detail: demo ? 'サンプル通帳に反映しました。' : '通帳に反映しました。',
         });
       }} />}
@@ -80,7 +82,7 @@ function CustomQuestForm({ goals, onSuccess }: { goals: Overview['goals']; onSuc
     <Card>
       <Field label="タスク名" value={title} onChangeText={setTitle} />
       <Field label="所要時間（分）" value={minutes} onChangeText={setMinutes} keyboardType="number-pad" />
-      <Field label="獲得ポイント（pt）" value={reward} onChangeText={setReward} keyboardType="number-pad" />
+      <Field label="達成報酬（円）" value={reward} onChangeText={setReward} keyboardType="number-pad" />
       <Text style={typography.strong}>目標</Text>
       <View style={form.row}>
         <Choice label="目標なし" compact selected={goalId === null} tone={goalId === null ? 'soft' : 'outline'} onPress={() => setGoalId(null)} />
@@ -96,6 +98,7 @@ function CustomQuestForm({ goals, onSuccess }: { goals: Overview['goals']; onSuc
 }
 
 const styles = StyleSheet.create({
+  timer: { flexDirection: 'row', backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.goldLine, borderRadius: corner.control, overflow: 'hidden' },
   section: { gap: gap(2) },
   summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: palette.surface, borderWidth: 1,
     borderColor: palette.line, borderRadius: corner.panel, padding: gap(4) },

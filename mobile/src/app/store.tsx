@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Icon, type IconName } from '@/life-bank/icons';
 import { BottomSheet, Press } from '@/life-bank/interactions';
 import { Metric } from '@/life-bank/ledger';
-import { points } from '@/life-bank/overview';
+import { amountNumber } from '@/life-bank/overview';
 import { Page, SectionHeader } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
@@ -26,7 +26,7 @@ export default function StoreScreen() {
   return (
     <>
       <Page title="ストア" description="アプリ内の仮想アイテム">
-        {overview && <View style={styles.balance}><Metric label="ポイント残高" value={overview.totals.balance} /></View>}
+        {overview && <View style={styles.balance}><Metric label="口座残高" value={overview.totals.balance} /></View>}
         <View style={styles.section}>
           <SectionHeader title="アイテム一覧" />
           <View style={styles.list}>
@@ -34,7 +34,7 @@ export default function StoreScreen() {
               style={[styles.row, index > 0 && styles.divider]}>
               <View style={styles.itemIcon}><Icon name={item.icon} size={21} color={palette.goldInk} /></View>
               <Text style={[typography.strong, styles.title]}>{item.name}</Text>
-              <Text style={styles.price}>{points.format(item.price)}<Text style={typography.small}> pt</Text></Text>
+              <Text style={styles.price}>{amountNumber.format(item.price)}<Text style={typography.small}> 円</Text></Text>
               <Icon name="chevron" size={14} color={palette.goldInk} />
             </Press>)}
           </View>
@@ -44,8 +44,8 @@ export default function StoreScreen() {
         <View style={styles.detail}>
           <Icon name={selected.icon} size={25} color={palette.goldInk} />
           <View style={styles.title}>
-            <Text style={typography.small}>必要なポイント</Text>
-            <Text style={[typography.section, styles.detailPrice]}>{points.format(selected.price)} pt</Text>
+            <Text style={typography.small}>価格（アプリ内通貨）</Text>
+            <Text style={[typography.section, styles.detailPrice]}>{amountNumber.format(selected.price)} 円</Text>
           </View>
         </View>
         <Text style={typography.muted}>現在はアイテムの詳細を確認できます。</Text>

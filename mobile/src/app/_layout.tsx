@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { DatabaseGate } from '@/data/database-gate';
 import { LifeBankNavigation } from '@/features/life-bank/navigation';
 import { LifeBankProvider } from '@/features/life-bank/state';
+import { FocusTimerProvider } from '@/life-bank/focus-timer';
 import { LifeBankSession } from '@/life-bank/session';
 import { palette } from '@/life-bank/theme';
 
@@ -24,7 +25,9 @@ export default function RootLayout() {
       <StatusBar style="dark" />
       <DatabaseGate>
         <LifeBankProvider>
-          <LifeBankSession><LifeBankNavigation /></LifeBankSession>
+          <LifeBankSession>
+            <FocusTimerProvider><LifeBankNavigation /></FocusTimerProvider>
+          </LifeBankSession>
         </LifeBankProvider>
       </DatabaseGate>
     </ThemeProvider>

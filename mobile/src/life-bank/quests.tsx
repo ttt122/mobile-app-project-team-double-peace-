@@ -6,7 +6,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Quest } from '@/data/models';
 import { Icon } from './icons';
 import { Action, BottomSheet, Press, Pulse, SuccessMark, SwipeConfirm } from './interactions';
-import { points } from './overview';
+import { amountNumber } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 
@@ -23,7 +23,7 @@ export function QuestList({ quests, onSelect, embedded = false }: {
         const done = quest.status === 'done';
         return (
           <Press key={quest.id} style={[styles.row, (embedded || index > 0) && styles.divider]} onPress={() => onSelect(quest)}
-            accessibilityLabel={`${quest.title}、${quest.minutes}分、${points.format(quest.reward)}ポイント、${statusLabels[quest.status]}`}>
+            accessibilityLabel={`${quest.title}、${quest.minutes}分、${amountNumber.format(quest.reward)}円、${statusLabels[quest.status]}`}>
             <View style={[styles.questIcon, done && styles.questDone]}>
               <Icon name={done ? 'check' : 'quests'} color={done ? palette.success : palette.goldInk} size={19} />
             </View>
@@ -31,7 +31,7 @@ export function QuestList({ quests, onSelect, embedded = false }: {
               <Text style={typography.strong}>{quest.title}</Text>
               <Text style={typography.small}>{quest.minutes}分{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>
             </View>
-            <Text style={[typography.number, styles.reward]}>+{points.format(quest.reward)}<Text style={styles.unit}> pt</Text></Text>
+            <Text style={[typography.number, styles.reward]}>+{amountNumber.format(quest.reward)}<Text style={styles.unit}> 円</Text></Text>
             <Icon name="chevron" size={14} color={palette.goldInk} />
           </Press>
         );
@@ -71,8 +71,8 @@ export function QuestDetails({ quest, onClose, onAwarded }: {
         </View>
         {!!quest.detail && <Text style={typography.body}>{quest.detail}</Text>}
         <View style={styles.rewardPanel}>
-          <Text style={typography.small}>{confirmed !== null || quest.status === 'done' ? '獲得ポイント' : '達成報酬'}</Text>
-          <Text style={[typography.number, styles.sheetReward]}>{points.format(quest.reward)}<Text style={styles.unit}> pt</Text></Text>
+          <Text style={typography.small}>{confirmed !== null || quest.status === 'done' ? '獲得額' : '達成報酬'}</Text>
+          <Text style={[typography.number, styles.sheetReward]}>{amountNumber.format(quest.reward)}<Text style={styles.unit}> 円</Text></Text>
         </View>
         {!demo && error && <Text accessibilityRole="alert" style={[typography.body, styles.error]}>{error}</Text>}
         {confirmed !== null ? (
@@ -80,7 +80,7 @@ export function QuestDetails({ quest, onClose, onAwarded }: {
             <SuccessMark />
             <View style={styles.copy}>
               <Text style={typography.strong}>クエスト達成</Text>
-              <Text style={typography.small}>{demo ? 'サンプル通帳' : '通帳'}に {points.format(confirmed)} pt を記録しました。</Text>
+              <Text style={typography.small}>{demo ? 'サンプル通帳' : '通帳'}に {amountNumber.format(confirmed)}円を記録しました。</Text>
             </View>
           </View>
         ) : open ? (

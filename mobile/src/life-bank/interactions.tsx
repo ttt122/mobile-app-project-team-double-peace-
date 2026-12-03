@@ -7,7 +7,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './icons';
-import { points } from './overview';
+import { amountNumber } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, motion, palette, typography } from './theme';
 import { layout, overlay } from '@/theme/tokens';
@@ -23,7 +23,7 @@ type PressProps = Omit<PressableProps, 'children' | 'style'> & PropsWithChildren
 
 export function Press({ children, style, onPressIn, onPressOut, ...props }: PressProps) {
   const { reducedMotion } = useLifeBank();
-  const shade = useRef(new Animated.Value(0)).current;
+  const [shade] = useState(() => new Animated.Value(0));
   const [focused, setFocused] = useState(false);
   const ripple = Platform.OS === 'android' && !reducedMotion;
 
@@ -103,13 +103,13 @@ export function Count({ value, style }: { value: number; style?: StyleProp<TextS
     return () => cancelAnimationFrame(frame);
   }, [reducedMotion, value]));
 
-  return <Text style={style} accessible={false} accessibilityElementsHidden importantForAccessibility="no">{points.format(number)}</Text>;
+  return <Text style={style} accessible={false} accessibilityElementsHidden importantForAccessibility="no">{amountNumber.format(number)}</Text>;
 }
 
 export function Ring({ count, total, size = 52 }: { count: number; total: number; size?: number }) {
   const { reducedMotion } = useLifeBank();
   const progress = total > 0 ? Math.min(1, count / total) : 0;
-  const value = useRef(new Animated.Value(progress)).current;
+  const [value] = useState(() => new Animated.Value(progress));
   const half = size / 2;
   const width = size > 64 ? 6 : 4;
 
@@ -147,7 +147,7 @@ export function Ring({ count, total, size = 52 }: { count: number; total: number
 
 export function Pulse({ style }: { style: StyleProp<ViewStyle> }) {
   const { reducedMotion } = useLifeBank();
-  const value = useRef(new Animated.Value(0.72)).current;
+  const [value] = useState(() => new Animated.Value(0.72));
 
   useEffect(() => {
     if (reducedMotion) { value.setValue(1); return; }
@@ -180,7 +180,7 @@ export function SearchField({ value, onChange }: { value: string; onChange: (val
   const { reducedMotion } = useLifeBank();
   const [focused, setFocused] = useState(false);
   const floating = focused || value.length > 0;
-  const opacity = useRef(new Animated.Value(floating ? 1 : 0)).current;
+  const [opacity] = useState(() => new Animated.Value(floating ? 1 : 0));
   const label = '明細を検索';
 
   useEffect(() => {
@@ -209,7 +209,7 @@ export type ToastMessage = { label: string; detail?: string };
 
 export function Toast({ message, onDismiss }: { message: ToastMessage | null; onDismiss: () => void }) {
   const { reducedMotion } = useLifeBank();
-  const appearing = useRef(new Animated.Value(0)).current;
+  const [appearing] = useState(() => new Animated.Value(0));
   const dismissRef = useRef(onDismiss);
 
   useEffect(() => { dismissRef.current = onDismiss; }, [onDismiss]);
@@ -243,7 +243,7 @@ export function Toast({ message, onDismiss }: { message: ToastMessage | null; on
 export function BottomSheet({ title, onClose, children }: PropsWithChildren<{ title: string; onClose: () => void }>) {
   const { reducedMotion } = useLifeBank();
   const { bottom } = useSafeAreaInsets();
-  const progress = useRef(new Animated.Value(0)).current;
+  const [progress] = useState(() => new Animated.Value(0));
   const closing = useRef(false);
 
   useEffect(() => {
@@ -283,8 +283,8 @@ export function BottomSheet({ title, onClose, children }: PropsWithChildren<{ ti
 export function SwipeConfirm({ onConfirm, disabled = false }: { onConfirm: () => void; disabled?: boolean }) {
   const { reducedMotion } = useLifeBank();
   const [width, setWidth] = useState(0);
-  const position = useRef(new Animated.Value(0)).current;
-  const shake = useRef(new Animated.Value(0)).current;
+  const [position] = useState(() => new Animated.Value(0));
+  const [shake] = useState(() => new Animated.Value(0));
   const distance = Math.max(1, width - 50);
 
   const drag = PanResponder.create({
@@ -322,7 +322,7 @@ export function SwipeConfirm({ onConfirm, disabled = false }: { onConfirm: () =>
 
 export function SuccessMark() {
   const { reducedMotion } = useLifeBank();
-  const progress = useRef(new Animated.Value(0)).current;
+  const [progress] = useState(() => new Animated.Value(0));
   useEffect(() => {
     const transition = animate(progress, 1, reducedMotion ? 0 : motion.control);
     transition.start();

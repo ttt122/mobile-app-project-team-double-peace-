@@ -56,7 +56,7 @@ export default function HomeScreen() {
             <TransactionList transactions={overview.transactions.slice(0, 2)} />
           </View>
         )}
-        <Text style={styles.caption}>ptはアプリ内のポイントです。</Text>
+        <Text style={styles.caption}>表示金額はアプリ内の架空資産です。換金できません。</Text>
       </>}
     </Page>
   );

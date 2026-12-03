@@ -13,7 +13,12 @@ export type Overview = {
 
 type DemoOverview = Overview & { purchases: Purchase[] };
 
-export const points = new Intl.NumberFormat('ja-JP');
+export const amountNumber = new Intl.NumberFormat('ja-JP');
+export const yenUnit = '円';
+
+export function formatYen(amount: number) {
+  return `${amountNumber.format(amount)}${yenUnit}`;
+}
 export const shortDate = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
 export const transactionDate = new Intl.DateTimeFormat('ja-JP', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -45,7 +50,7 @@ export function makeDemo(): DemoOverview {
   const transactions: WalletTransaction[] = [
     { id: 3, refKey: 'demo:quest:4', type: 'deposit', amount: 50, label: 'コードを1行書く', category, createdAt: now.getTime() },
     { id: 2, refKey: 'demo:purchase:1', type: 'purchase', amount: -800, label: '観葉植物セット', category: '', createdAt: earlier },
-    { id: 1, refKey: 'demo:earlier', type: 'deposit', amount: 13230, label: 'これまでの獲得ポイント', category, createdAt: earlier - 86_400_000 },
+    { id: 1, refKey: 'demo:earlier', type: 'deposit', amount: 13230, label: 'これまでの獲得額', category, createdAt: earlier - 86_400_000 },
   ];
   const goals: Overview['goals'] = [{
     id: 1, title: '小さなアプリを公開する', category, deadline: '', status: 'active', createdAt: earlier,

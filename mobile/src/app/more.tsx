@@ -6,7 +6,7 @@ import type { Breakdown, Goal, GoalCategory } from '@/data/models';
 import { useLifeBank } from '@/features/life-bank/state';
 import { Action, Card, Copy, Field, SectionTitle, styles } from '@/features/life-bank/ui';
 import { Toggle } from '@/life-bank/interactions';
-import { points } from '@/life-bank/overview';
+import { formatYen } from '@/life-bank/overview';
 import { Page } from '@/life-bank/page';
 import { useLifeBank as useInterface } from '@/life-bank/session';
 import type { LifeBankState } from '@/services/life-bank';
@@ -81,7 +81,7 @@ export default function MoreScreen() {
   function confirmDelete(goal: Goal) {
     Alert.alert('目標を削除しますか？', goal.title, [
       { text: 'キャンセル', style: 'cancel' },
-      { text: '続ける', onPress: () => Alert.alert('本当に削除しますか？', '紐づくクエストが削除されます。ポイント明細は残ります。', [
+      { text: '続ける', onPress: () => Alert.alert('本当に削除しますか？', '紐づくクエストが削除されます。入出金明細は残ります。', [
         { text: 'キャンセル', style: 'cancel' },
         { text: '削除する', style: 'destructive', onPress: () => { void run((api) => api.removeGoal(goal.id)); } },
       ]) },
@@ -103,7 +103,7 @@ export default function MoreScreen() {
 </Card>
       <Card>
         <SectionTitle>表示と操作</SectionTitle>
-        <Toggle value={balanceVisible} label="ポイント残高を表示" description="通帳と明細のポイント表示を切り替えます。" onChange={setBalanceVisible} />
+        <Toggle value={balanceVisible} label="残高を表示" description="通帳と明細の金額表示を切り替えます。" onChange={setBalanceVisible} />
         {canUseLocalData && <Toggle value={haptics} label="触覚フィードバック" description="対応端末でクエストの達成時に振動します。" onChange={setHaptics} />}
       </Card>
       <Card>
@@ -146,7 +146,7 @@ export default function MoreScreen() {
         {state.goals.map((goal) => (
           <Card key={goal.id}>
             <Copy style={styles.bold}>{goal.title}</Copy>
-            <Copy variant="sm" muted>{goal.category} ・ {statusLabel[goal.status]} ・ {goal.progress.done}/{goal.progress.total} 達成 ・ {balanceVisible ? points.format(goal.progress.earned) : '••••'} pt</Copy>
+            <Copy variant="sm" muted>{goal.category} ・ {statusLabel[goal.status]} ・ {goal.progress.done}/{goal.progress.total} 達成 ・ {balanceVisible ? formatYen(goal.progress.earned) : '••••円'}</Copy>
             <View style={styles.row}>
               <Action label="計画を見る" compact onPress={() => openPlan(goal.id)} />
               {goal.status === 'active'

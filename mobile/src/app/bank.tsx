@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { WalletTransaction } from '@/data/models';
 import { BottomSheet, Press, SearchField } from '@/life-bank/interactions';
 import { Metric, TransactionList } from '@/life-bank/ledger';
-import { points, transactionDate } from '@/life-bank/overview';
+import { amountNumber, transactionDate, yenUnit } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
@@ -30,7 +30,7 @@ export default function BankScreen() {
 
   return (
     <>
-      <Page title="ポイント明細">
+      <Page title="入出金明細">
         {overview && <>
           <View style={styles.summary}>
             <Metric label="累計獲得" value={overview.totals.totalEarned} />
@@ -47,7 +47,7 @@ export default function BankScreen() {
               </Press>)}
             </View>
             {matching.length > 0 ? <TransactionList transactions={matching} onSelect={item => setSelectedId(item.id)} /> :
-              <Empty title={transactions.length > 0 ? '条件に合う明細はありません' : 'ポイントの履歴はまだありません'}
+              <Empty title={transactions.length > 0 ? '条件に合う明細はありません' : '入出金の履歴はまだありません'}
                 icon="history" description={transactions.length > 0 ? '検索語や絞り込み条件を変えてください。' : undefined} />}
           </View>
         </>}
@@ -55,9 +55,9 @@ export default function BankScreen() {
       {selected && <BottomSheet title={selected.label} onClose={() => setSelectedId(undefined)}>
         <Text style={typography.muted}>{transactionDate.format(selected.createdAt)}{selected.category ? ` ・ ${selected.category}` : ''}</Text>
         <View style={styles.detail}>
-          <Text style={typography.small}>{selected.type === 'deposit' ? '獲得ポイント' : '利用ポイント'}</Text>
+          <Text style={typography.small}>{selected.type === 'deposit' ? '獲得額' : '利用額'}</Text>
           <Text style={[typography.number, styles.amount]}>
-            {balanceVisible ? signedAmount(selected) : '••••'}<Text style={typography.small}> pt</Text>
+            {balanceVisible ? signedAmount(selected) : '••••'}<Text style={typography.small}>{yenUnit}</Text>
           </Text>
         </View>
       </BottomSheet>}
@@ -66,7 +66,7 @@ export default function BankScreen() {
 }
 
 function signedAmount(item: WalletTransaction) {
-  return (item.type === 'deposit' ? '+' : '−') + points.format(Math.abs(item.amount));
+  return (item.type === 'deposit' ? '+' : '−') + amountNumber.format(Math.abs(item.amount));
 }
 
 const styles = StyleSheet.create({

@@ -47,6 +47,7 @@ export interface Quest {
   minutes: number;
   reward: number;
   kind: QuestKind;
+  completionType: 'instant' | 'duration' | 'distance';
   energy: QuestEnergy;
   targetKm: number | null;
   status: QuestStatus;

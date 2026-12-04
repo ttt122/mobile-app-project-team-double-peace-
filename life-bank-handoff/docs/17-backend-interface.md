@@ -1,6 +1,6 @@
-# 17. バックエンド接続仕様（Phase 1–5）
+# 17. バックエンド接続仕様（認証・Phase 1–6）
 
-対象は外側の `mobile/`。フロントエンドからは `mobile/src/services/life-bank.ts` の `LifeBankService` を入口とし、開いたサービスインスタンスを画面間・バックグラウンド復帰時にも再利用する。既存のネイティブ側 `openLifeBank()` は DB を開いてサービスを返し、Web 側の同名関数は `null` を返す。タイマーのモーダル、表示更新、入金演出、モード選択と最終6タブ構成はフロントエンド担当範囲。
+対象は外側の `mobile/`。フロントエンドからは `mobile/src/services/life-bank.ts` の `LifeBankService` を入口とし、開いたサービスインスタンスを画面間・バックグラウンド復帰時にも再利用する。既存のネイティブ側 `openLifeBank()` は DB を開いてサービスを返し、Web 側の同名関数は `null` を返す。タイマーのモーダル、表示更新、入金演出、モード選択と現行ナビゲーションからの Store・旧ランキング撤去はフロントエンド担当範囲。
 
 Phase 4 の口座・スキル・ストアの接続は §8、Phase 5 の疑似ヘルス連携は §10 を参照。
 
@@ -11,18 +11,19 @@ Phase 4 の口座・スキル・ストアの接続は §8、Phase 5 の疑似ヘ
 createLifeBankService(
   database: Pick<SQLiteDatabase, 'withExclusiveTransactionAsync'>,
   clock?: () => Date,
+  elapsedClock?: () => number,
 ): LifeBankService
 
 // mobile/src/data/database.native.ts
-getLifeBankDatabase(): Promise<SQLiteDatabase>
+getLifeBankDatabase(scope?: DataScope): Promise<SQLiteDatabase>
 
 // mobile/src/data/schema.ts
 migrateDatabase(db: SQLiteDatabase): Promise<void>
 ```
 
-- `getLifeBankDatabase()` は `life-bank.db` を開き、マイグレーション済み接続をキャッシュする。失敗時は reject し、次回に再試行する。独自の DB を渡す場合は先に `migrateDatabase` を実行する。マイグレーションは WAL を設定し、`user_version=0` に6テーブルを作成する。`1` は適用済みとして扱い、他のバージョンは `Error` で reject する。
-- `clock` の既定値は `() => new Date()`。日時フィールドは Unix epoch ミリ秒、日付文字列は端末ローカル時刻の `YYYY-MM-DD`。サービスへの操作はインスタンス内で順に実行される。DB 処理は SQLite の排他トランザクションで行い、失敗時はロールバックして元のエラーで reject する。
-- 入力エラーは `LifeBankInputError extends Error`。`FocusTimerError extends LifeBankInputError` は下記の `code` で分岐できる。`message` は `code` と同じで、画面文言はフロントエンドで決める。戻り値の `null` や `false` は該当メソッドの通常結果。
+- `getLifeBankDatabase()` の省略時は既存の `life-bank.db`（ゲスト）を開く。認証利用者は UUID ごとの `life-bank-user-{uuid}.db` を開く。接続はファイル名ごとにキャッシュし、失敗時は再試行可能。独自 DB は先に `migrateDatabase` を呼ぶ。マイグレーションは WAL を設定し、`user_version=0` に6表の v2 を作成し、v1 は `quests.completion_type` を追加して既存行を分類する。v2 はそのまま、その他の版は reject。
+- `clock` の既定値は `() => new Date()`。`elapsedClock` は本番で単調増加 `performance.now()`、時計を注入したテストではその時計の epoch ミリ秒が既定。日時フィールドは Unix epoch ミリ秒、日付文字列は端末ローカル時刻の `YYYY-MM-DD`。操作はインスタンス内で直列化し、DB 排他トランザクション失敗時はロールバック。
+- 入力エラーは `LifeBankInputError extends Error`。`FocusTimerError`、`MissionCompletionError`、`StoreUnavailableError` の `code` は下記参照。`LifeBankScopeError.code='scope-inactive'` は旧アカウントのサービス無効化。コード型エラーの `message` はコードと同じで、画面文言はフロントエンドで決める。`null` や `false` は該当メソッドの通常結果。
 
 ## 2. アプリ向けサービス
 
@@ -57,7 +58,7 @@ type LifeBankState = {
 | `createQuest(input: QuestInput): Promise<void>` | 当日クエストを `todo`、`kind='normal'`、`energy='any'` で作成する。タイトルは trim 後に必須、所要分 `1..480`・報酬 `10..100000` は整数文字列。`goalId` は `null` か実在する目標 ID。違反は `LifeBankInputError`。文字列の数値は前後の空白を許す。 |
 | `startQuest(id: number): Promise<void>` | `todo` を `active` にする。それ以外・未存在なら変更なし。 |
 | `skipQuest(id: number): Promise<void>` | `todo` / `active` を `skipped` にする。それ以外・未存在なら変更なし。台帳取引は発生しない。 |
-| `completeQuest(id: number): Promise<Deposit \| null>` | 即時達成。`todo` / `active` を `done` にし、報酬を入金する。新規入金時のみ `{amount,title}` を返す。未存在・終端状態・既存の台帳参照キーは `null`。入金と状態変更は同一トランザクション。`refKey` は `quest:{id}:complete`。 |
+| `completeQuest(id: number): Promise<Deposit \| null>` | `completionType='instant'` のみ直接達成可。`duration` は `MissionCompletionError.code='timer-required'`、`distance` は `distance-required`。`todo` / `active` を `done` にし、新規入金時のみ `{amount,title}`。未存在・終端状態・既存参照キーは `null`。状態と台帳は同一トランザクション、`refKey='quest:{id}:complete'`。 |
 | `setEnergyMode(mode: EnergyMode): Promise<void>` | 当日クエストのある目標はスキップし、残りの active 目標にモードに応じたバッチを追加。成功後にインスタンスのモードを更新。型外の値は `LifeBankInputError`。 |
 | `addTasks(): Promise<void>` | active 目標ごとに現在モードの新バッチを追加。既存行は維持し、1日の上限なし。 |
 
@@ -97,11 +98,11 @@ type FocusTimerSnapshot = {
 | `startTwoMinute(questId: number): Promise<Quest>` | 行の2分経路。元が `todo` / `active`、3分以上の整数分クエスト、`kind !== 'start2'` のとき派生行を取得または作成。判定は `minutes > 2`。条件外・未存在は `quest-ineligible`。戻った派生行の `id` で `startFocusTimer` を呼ぶ。 |
 | `completeFocusTimer(id: symbol, completion?: TimerCompletion): Promise<Deposit \| null>` | `full`（既定）は `canComplete` が真になったら対象クエストを達成。`two-minute` は `canCompleteTwoMinute` が真になったら派生行のみを達成する。時間不足・経路不適合は `timer-ineligible`。ID 不一致、既に破棄・消費済み、元クエストが削除・終端状態、または入金済みの派生行では `null`。正常応答で一致するセッションは消費される。DB エラーではセッションを維持するため再試行できる。 |
 
-- タイマーは1インスタンスにつき1件、メモリのみ。`id` はそのまま保持して渡す `symbol`。経過秒は切り捨て、残秒は切り上げ、合計は `quest.minutes × 60`。残り0秒で `status='elapsed'` になり、`canComplete=true`。経過を読むだけでは入金は発生しない。
+- タイマーは1インスタンスにつき1件、メモリのみ。`id` はそのまま保持して渡す `symbol`。本番は単調増加時計を用いるため、端末の壁時計を進めても未経過時間は短縮されない。経過秒は切り捨て、残秒は切り上げ、合計は `quest.minutes × 60`。残り0秒で `status='elapsed'` と `canComplete=true`。経過を読むだけでは入金なし。`distance` 行で開始すると `quest-ineligible`。
 - 元クエストが2分超かつ `start2` 以外の場合、120秒に達すると `canCompleteTwoMinute=true`。このオプションを表示するかはフロントエンドの状態。元タイマーの合計は維持する。条件を満たした時点で一時停止していても達成できる。
 - 派生行は `title='2分スタート:{元タイトル}'`、`kind='start2'`、`minutes=2`、`reward=30`、`energy='any'`、`detail=''`。元の `goalId`・`skill` を引き継ぎ、`targetKm=null`、作成日の `todo` 行になる。同じ `kind` とタイトルの既存行は日付・目標・状態を問わず最小 ID を再利用する。過去行は今日の `load().quests` に含まれないので、行経路は `startTwoMinute` の戻り値を使う。返った行が `done` / `skipped` ならタイマーを開けない。
 - 接続例。通常経路は `startFocusTimer(quest.id)` → `getFocusTimer()` → `completeFocusTimer(id)`。行の2分経路は `startTwoMinute(quest.id)` → `startFocusTimer(derived.id)` → `completeFocusTimer(id)`。タイマー内の2分経路は通常タイマーの同じ `id` で `completeFocusTimer(id, 'two-minute')`。行とタイマー内で同じ既存派生行が選ばれた場合、台帳は1回だけ¥30を記録する。
-- **既知の問題 #12**。定期コールバックを前提にせず、稼働中の時刻差を次の呼び出しで反映する。注入時計で、日付跨ぎと読み取りがない間の経過、停止中の除外、逆方向の時刻変更で経過が減らないことを検証した。前方向の端末時計変更は経過時間として扱う。フォアグラウンド復帰時に `getFocusTimer()` を呼ぶ。プロセス終了やインスタンス再生成ではセッションが消える。iOS / Android のライフサイクルイベント、モーダル、描画更新、復帰時の表示と操作は接続後の端末検証項目。
+- **既知の問題 #12**。定期コールバックを前提にせず、稼働中の単調時計差を次の呼び出しで反映する。明示停止中は加算しない。バックグラウンドでは端末の単調時計が進んだ分だけ反映し、アプリ復帰時に `getFocusTimer()` を呼ぶ。スリープ中に時計が進むかは端末実測待ち。プロセス終了やインスタンス再生成ではセッションが消え、未完了の報酬は発生しない。端末ライフサイクル・表示は接続後に実測する。
 
 ## 4. 分解・選定・日付の補助関数
 
@@ -118,14 +119,14 @@ resolveCategory(category: string): GoalCategory
 getPlan(category: GoalCategory): Plan
 buildBreakdown(title: string, category: GoalCategory, abilityNote: string): Breakdown
 pickQuests(category: GoalCategory, dailyMinutes: number, shift: number, mode?: EnergyMode): QuestTemplate[]
-nextAction(quests: readonly Quest[]): Quest | undefined
+nextAction(quests: readonly Quest[], mode?: EnergyMode): Quest | undefined
 
 // mobile/src/services/date.ts
 localDate(date?: Date): string
 dateIndex(date: string): number
 ```
 
-`resolveCategory` は完全一致または `その他`。`getPlan` は正本データの参照を返すので読み取り専用として扱う。`buildBreakdown` は10段階と5スキルを返し、`abilityNote` は保存用、`generatedBy` は `自動生成`。`pickQuests` の `shift` は非負整数、`dailyMinutes` は有効な分数、既定モードは `normal`。`nextAction` は `todo` / `active` のみから `micro/start2` → `normal` → `health/rest`、同順位なら短い順、同分なら入力順で先頭を返す。候補がなければ `undefined`。`localDate` の既定値は現在日時。`dateIndex` は `YYYY-MM-DD` のハイフンを除いた数値の7剰余。これら同期関数は型・指定形式の入力を前提とし、型外の値に対する入力エラー契約を持たない。
+`resolveCategory` は完全一致または `その他`。`getPlan` は正本データの参照を返すので読み取り専用。`buildBreakdown` は10段階と5スキルを返す。`pickQuests` は既存の固定テンプレートを選ぶ。`nextAction` は `todo` / `active` を所要分の短さ、active、現モードとの一致、ID 昇順で選ぶ同期補助関数。目標状態・前提・日付も検査する画面用 API は §13 の `getFirstStep()`。候補なしは `undefined`。`localDate` は端末ローカル日付、`dateIndex` は `YYYYMMDD % 7`。
 
 ## 5. データ型とリポジトリ
 
@@ -149,7 +150,8 @@ type Breakdown = {
 };
 type Quest = {
   id: number; goalId: number | null; title: string; detail: string; skill: string;
-  minutes: number; reward: number; kind: QuestKind; energy: QuestEnergy; targetKm: number | null;
+  minutes: number; reward: number; kind: QuestKind; energy: QuestEnergy;
+  completionType: 'instant' | 'duration' | 'distance'; targetKm: number | null;
   status: QuestStatus; questDate: string; createdAt: number; completedAt: number | null;
 };
 type WalletTransaction = {
@@ -169,9 +171,9 @@ type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simD
 |---|---|
 | `profile` | `get(): Promise<Profile \| null>`、`save(input: Pick<Profile, 'name' \| 'abilityNote' \| 'dailyMinutes'>): Promise<RunResult>`（ID 1 の upsert）。 |
 | `goals` | `list(): Promise<Goal[]>`（ID 順）、`find(id: number): Promise<Goal \| null>`、`create(input: Omit<Goal, 'id' \| 'status'>): Promise<RunResult>`（既定 active）、`setStatus(id: number, status: GoalStatus): Promise<RunResult>`、`remove(id: number): Promise<RunResult>`（目標行のみ）。 |
-| `quests` | `listForDate(date: string): Promise<Quest[]>`（ID 順）、`find(id: number): Promise<Quest \| null>`、`findTwoMinute(title: string): Promise<Quest \| null>`（派生種別とタイトル一致の最小 ID）、`create(input: Omit<Quest, 'id' \| 'status' \| 'completedAt' \| 'targetKm'> & { targetKm?: number \| null }): Promise<RunResult>`（todo、既定 `targetKm=null`）、`setStatus(id: number, status: QuestStatus, completedAt?: number \| null): Promise<RunResult>`（時刻省略時 `null`）、`removeForGoal(id: number): Promise<RunResult>`、`getProgress(): Promise<{goalId: number; total: number; done: number; earned: number}[]>`（目標ごとに全日付）、`countCompletedBetween(start: number, end: number): Promise<number>`（`[start,end)`）。 |
+| `quests` | `listForDate(date: string): Promise<Quest[]>`（ID 順）、`find(id: number): Promise<Quest \| null>`、`findTwoMinute(title: string): Promise<Quest \| null>`、`create(input: Omit<Quest, 'id' \| 'status' \| 'completedAt' \| 'targetKm' \| 'completionType'> & { targetKm?: number \| null }): Promise<RunResult>`（todo、`completionType` は種別・タイトル・詳細から導出）、`setStatus(id: number, status: QuestStatus, completedAt?: number \| null): Promise<RunResult>`、`removeForGoal(id: number): Promise<RunResult>`、`getProgress()`、`countCompletedBetween(start,end)`。 |
 | `transactions` | `append(input: Omit<WalletTransaction, 'id' \| 'category'> & { category?: string }): Promise<boolean>`（カテゴリ既定 `''`、一意キー衝突は `false`）、`listRecent(): Promise<WalletTransaction[]>`（作成日時・ID とも降順、最大200件）、`getTotals(): Promise<LedgerTotals>`（全台帳、支出合計は正の値。SQLite が集計行を返さない場合 `Error`）、`incomeBetween(start: number, end: number): Promise<number>`（`[start,end)` の正の金額のみ）。 |
-| `purchases` | `list(): Promise<Purchase[]>`（ID 順）、`create(input: Omit<Purchase, 'id'>): Promise<RunResult>`（購入行のみ。アプリでは残高検査・台帳記録とまとめて `buyItem` を呼ぶ）。 |
+| `purchases` | `list(): Promise<Purchase[]>`（ID 順）のみ。新規作成は一時停止。既存行は保持する。 |
 | `health` | `get(): Promise<HealthSim \| null>`（ID 1）、`save(values: Omit<HealthSim, 'id'>): Promise<RunResult>`（ID 1 に全項目を上書き）。日付・値の検証は呼び出し元で行う。SQLite の失敗時は reject。 |
 
 ## 6. Phase 1–2 フロントエンドとの接点
@@ -290,7 +292,7 @@ getGoalSkills(goalId: number): Promise<GoalSkills | null>
 
 `requires` は保存された参照情報。スキル状態は生成や達成を制限しない。
 
-### 8.3 ストア
+### 8.3 ストア — Temporarily removed from active MVP scope
 
 ```ts
 // mobile/src/constants/store-items.ts
@@ -322,8 +324,8 @@ buyItem(itemKey: string): Promise<Purchase>
 | `luxury-home` | 高級住宅（仮想） | 100000 |
 
 - `getStore()` は台帳残高、表順のカタログ、商品キーごとの所有数、購入行の一覧（ID 昇順）を同じトランザクションで読む。未購入キーは `ownedCounts[itemKey] ?? 0`。過去の購入行がカタログ外のキーを持つ場合も所有情報として返す。
-- `buyItem` の引数は商品キーのみ。カタログから価格と名称を解決する。未知キーは `LifeBankInputError`（`商品が見つかりません。`）。不足時は `StoreBalanceError extends LifeBankInputError`、`shortfall: number` を装備し、`message` は `残高不足です（あと ¥X 必要です）`。X は価格と残高の差を `ja-JP` の桁区切りで表す。例は `残高不足です（あと ¥40 必要です）`。
-- 成功時は `Purchase`（`id, itemKey, name, price, createdAt`）を返す。購入行と、同時刻の `refKey='purchase:{id}'`、`type='purchase'`、`amount=-price`、`label=name`、`category=''` の台帳行を同一トランザクションで保存する。失敗・不足・参照キー衝突時は変更を残さない。残高と同額でも購入できる。同じ商品を複数回購入すると各回に別 ID が発行される。ゴールドテーマの購入は所有記録のみ。
+- `buyItem(itemKey)` は互換 export として残るが常に `StoreUnavailableError extends LifeBankInputError`（`code='store-disabled'`、`message='ストアは現在利用できません。'`）で reject し、DB 書き込みは行わない。`StoreBalanceError` 型は過去の呼び出し元との互換性のため残るが、現在の `buyItem` からは発生しない。
+- 既存 `purchases` 表と過去の支出取引は保持し、`getStore()` から読み取れる。残高は過去の支出を含む全台帳の合計。`purchases.create` リポジトリ操作は撤去。通常の `resetDemo()` だけが対象利用者の購入履歴を消す。画面の Store 入口は B が撤去する。
 - 商品名・価格は ANALYSIS 第11節に従う。`plant-set` は旧台帳サンプルのキー、他のキーは未収録のため RN の接続契約として定義した。
 
 ### 8.4 Phase 4 の内部インターフェース
@@ -335,16 +337,13 @@ buyItem(itemKey: string): Promise<Purchase>
 | `transactions` | `getDailyTotals(): Promise<{date: string; income: number; net: number}[]>`（ローカル日付昇順、正の額合計と入出金の正味）、`getCategoryEarnings(): Promise<{category: string; earned: number; depositCount: number}[]>`（正の取引のみ、獲得額降順・カテゴリ昇順）。 |
 | `quests` | `getSkillProgress(goalId: number): Promise<{skill: string; total: number; done: number}[]>`（当該目標の全日付、スキル名でグループ化、並び順未指定）。 |
 
-既存の接続点は §6 を参照。ドーナツ、14日バー、スキル・ストア画面、および6タブの接続はフロントエンド担当範囲。
+既存の接続点は §6 を参照。口座分析・スキル画面の接続と Store 画面の撤去はフロントエンド担当範囲。
 
-## 9. 総資産ランキング
+## 9. 総資産ランキング — 廃止移行中
 
-右上のメニューの「株」から表示する。総資産は、利用者が参加・更新操作をした時点の端末内台帳の残高（架空資産、円表示）。保存済みの残高を共有するため、別端末の合算や自動更新は行わない。端末内台帳をサーバーで照合していないため、ランキングは参考情報として扱う。
-
-- `loadAssetLeaderboard(signal?: AbortSignal): Promise<AssetRank[] | null>` はログイン済みの場合に上位50件と圏外の自分の行を取得し、未ログインの場合に `null` を返す。`AssetRank` は `position: number`、`participant: string`（匿名の参加番号）、`totalAssets: number`、`isMe: boolean`。同額は同順位。ランキングの RPC が未設定なら `LeaderboardUnavailableError`。通信や認証のエラーは reject する。
-- `publishAssetTotal(totalAssets: number): Promise<void>` は0以上の安全な整数を自分のアカウントに登録・更新する。`withdrawAssetTotal(): Promise<void>` は自分の行を削除する。どちらも失敗時は reject する。ログアウトだけでは共有済みの行は残るため、掲載を止める場合は「参加を取り消す」を使う。
-- Supabase は認証IDと残高を非公開スキーマに保存する。ランキングの応答にメール、氏名、認証IDは含まれない。サンプルモードと実データの行を表示できない状態では、画面に「サンプルランキング」と明記し、日付を種にランダム生成したニックネームと5万〜100万円の架空資産で15人を順位付けする。架空の行は画面用データで、Supabaseには登録しない。
-- 接続先のSupabaseで `supabase/migrations/20261203023702_asset_leaderboard.sql` の適用が必要。`life_bank_rank_private` は Data API の公開対象に追加しない。`supabase/tests/asset_leaderboard.sql` は空の検証用DBで `psql -v ON_ERROR_STOP=1 -f` に渡す。Googleログインは既存のDevelopment Buildを使う。
+- `loadAssetLeaderboard(signal?: AbortSignal): Promise<AssetRank[] | null>` と `publishAssetTotal(totalAssets: number): Promise<void>` は互換 export として残し、Supabase 呼び出し前に必ず `LeaderboardUnavailableError.code='ranking-retired'` で reject。新規閲覧・公開は停止。
+- `withdrawAssetTotal(): Promise<void>` は過去に本人が掲載した行の取り消し用として維持し、Supabase の `withdraw_asset_total` RPC を呼ぶ。認証・通信・RPC エラーは reject。実環境では未確認。
+- `supabase/migrations/20261203023702_asset_leaderboard.sql` は適用済みの可能性がある歴史的 migration。書き換え・自動削除はしない。既存 RLS は本人管理の政策だが、接続先への適用状況は未確認。画面 `app/stocks.tsx` とメニューの撤去は B。後日の表・RPC 撤去はデータ保持と利用者告知を検討した別 migration レビューで行う。
 
 ## 10. Phase 5 の疑似ヘルス連携
 
@@ -367,10 +366,142 @@ simulateHealth(input: HealthSimInput): Promise<HealthSimResult>
 - `createHealthQuest` は当日の `todo` クエストを作成し、その ID を返す。`targetKm` は有限の数値で 0.1〜50 km。報酬は `Math.round(targetKm * 500)`、所要分は `Math.max(5, Math.round(targetKm * 10))`。`kind='health'`、`goalId=null`、`energy='any'`、タイトルは `{targetKm}km走る`、`detail` と `skill` は空文字。作成した行は次の疑似データ更新で判定対象になる。
 - `simulateHealth` は `steps` を 0〜200,000 の整数、`runKm` を 0〜200 km、`sleepHours` を 0〜24 時間の有限の数値として受け取る。ID 1 の保存行を当日の日付とともに上書きする。当日の `kind='health'`、`status !== 'done'`（`skipped` を含む）、`targetKm !== null` を満たす行のうち、`runKm >= targetKm` の行を達成する。歩数と睡眠は表示用。保存・達成・台帳入金は同一トランザクション。
 - `health` は保存した値。`deposits` は新規入金分の `{ questId, amount, title }` をクエスト ID の昇順で返し、入金がなければ空配列。入金参照キーは `quest:{id}:complete`。既存キーのクエストは `done` へ更新でき、新規入金の一覧には加えない。更新後のクエスト一覧・残高は `load()` で取得できる。
-- 行からの即時達成とタイマー経由の達成は §2–3 の既存ルールに従う。ヘルスの自動達成でも同じ参照キーを使う。
+- 距離型 `completionType='distance'` は `completeQuest` の直接達成とタイマー達成の対象外。`simulateHealth` の距離判定だけで入金し、同じ参照キーを使う。
 - 数値の範囲外、数値以外、非有限値、整数でない歩数では `LifeBankInputError` を reject する。違反項目の日本語メッセージを `message` に持つ。SQLite の失敗時はロールバックし、元のエラーを reject する。
 - 入力画面には「実際のヘルスアプリとは連携していません。手入力の疑似データです」と表示する。自動達成の入金演出には `deposits` を使う。
 
 内部の `reachedHealthQuests(quests: readonly Quest[], runKm: number): Quest[]`（`mobile/src/services/health.ts`）は呼び出し元が渡す当日分の行を距離条件で絞り、入力順を維持する同期関数。型と検証済み距離を前提とし、入出力処理や入力エラー契約は持たない。手入力と SQLite 読み書きはこの判定関数の外で扱う。
 
 内部の `readHealthSim(repo: ReturnType<typeof createRepositories>, date: string): Promise<HealthSimInput>` は `getHealthSim()` と `load()` の共通読み取り処理。呼び出し時点の端末ローカル日付を受け取り、SQLite の読み取り失敗時は reject する。
+
+## 11. 認証の開始・復元・切替
+
+型と公開関数は `mobile/src/services/auth.ts`、純粋な状態制御は `auth-session.ts`、Supabase 設定は `mobile/src/lib/supabase.ts`。
+
+```ts
+type AuthState =
+  | { status: 'loading' | 'guest' | 'error'; user: null; error?: string }
+  | { status: 'authenticated'; user: User; error?: never };
+
+getAuthState(): AuthState
+restoreAuthState(): Promise<AuthState>
+refreshAuthState(): Promise<AuthState>
+subscribeAuthState(listener: (state: AuthState) => void): () => void
+signInWithGoogle(): Promise<User | null>
+signOut(): Promise<void>
+isSupabaseConfigured(): boolean
+getSupabase(): SupabaseClient
+```
+
+| 呼び出し | 契約、エラー、更新 |
+|---|---|
+| `getAuthState()` | 現在のスナップショットを同期返却。起動直後は `loading`。トークンを返さない。 |
+| `restoreAuthState()` | Supabase 設定なしなら `guest`。設定ありなら SecureStore のセッションを取得し、`getUser()` で検証。成功は `authenticated`、セッションなしは `guest`、検証・通信・保存失敗は `error` と一般化した日本語 `error`。重複実行は同じ進行中 Promise を共有し、古い結果は新しいアカウント状態を上書きしない。 |
+| `refreshAuthState()` | Supabase `refreshSession()` を呼ぶ。成功は新しい user/guest、失敗は `error`。設定なしは guest。画面は `error` 時もゲストデータを利用できるが、認証利用者データを見せない。 |
+| `subscribeAuthState(listener)` | 登録時に現在状態を1回通知。以後サインイン・サインアウト・トークン更新・利用者更新を通知。返した関数を画面アンマウントで必ず呼ぶ。コントローラの Supabase 購読は1本。 |
+| `signInWithGoogle()` | 既存 `dabblepeace-lifebank://auth-test` と S256 PKCE を維持。成功時 User を返し認証状態を通知。ブラウザ取消は `null`、状態変更なし。OAuth、リダイレクト、交換の失敗は reject。認証コードやトークンをログに書かない。既存画面では Development Build 必要。 |
+| `signOut()` | Supabase の local sign-out。成功時 guest を通知し、認証用セッションを外す。失敗は reject し、ローカル DB は削除しない。設定なしは guest。 |
+| `isSupabaseConfigured()` / `getSupabase()` | 前者は公開 URL と publishable key の有無を返す。後者は設定がなければ `Error('Supabaseの接続情報がありません')`。ネイティブでは既存依存 `expo-secure-store` を保存先にして `persistSession=true`、`autoRefreshToken=true`、`flowType='pkce'`。AppState の前景で更新開始、背景で停止。Web はセッション保存なし。 |
+
+端末の SecureStore は保存長に上限があり得る。保存失敗時に非暗号化ストレージへフォールバックしない。実 Google OAuth、保存済みセッションの実機再起動、期限切れ・通信切断、RLS は未検証。テスト `auth-session.test.cjs` はモックによる復元・失効・購読解除・古い応答を検証。ゲストのローカル機能は Expo Go 対応、現行 Google ログイン画面は Development Build 専用。
+
+```ts
+const unsubscribe = subscribeAuthState((auth) => {
+  // status が authenticated なら auth.user.id が利用者の安定 ID。
+  // guest/error なら guest データ領域を表示する。
+});
+await restoreAuthState();
+// 画面破棄時: unsubscribe();
+```
+
+## 12. 利用者別の端末内データ領域
+
+```ts
+// mobile/src/data/scope.ts
+type DataScope = { kind: 'guest' } | { kind: 'user'; userId: string };
+guestScope: DataScope
+userScope(userId: string): Extract<DataScope, {kind:'user'}>
+scopeKey(scope: DataScope): string
+databaseName(scope: DataScope): string
+
+// mobile/src/features/life-bank/service.native.ts
+openLifeBank(scope?: DataScope): Promise<LifeBankService>
+// Web 側 service.ts は同じ引数を受け Promise<null>。
+
+// mobile/src/services/life-bank.ts
+dispose(): void
+```
+
+`userScope` は UUID 形式だけを受け、メールや表示名、パス断片では `Error('Invalid authenticated user identifier')`。`scopeKey` は `guest` または `user:{uuid}`。`databaseName` はゲストなら旧 `life-bank.db`、認証者なら `life-bank-user-{uuid}.db`。各ファイルは同じ6表と v2 schema を持つ。ゲストの旧データを自動でアカウントへ譲渡・複製・削除しない。`getLifeBankDatabase(scope)` と `openLifeBank(scope)` の省略はゲスト。画面が利用者 ID を直接入力する用途では使わず、`AuthState.user.id` から導出する。
+
+`LifeBankProvider` は認証状態購読で領域変更を検知し、旧サービスを `dispose()`、表示 state・toast・busy を消してから新領域を `load()`。旧非同期結果を generation で破棄する。`dispose()` 後の新操作は `LifeBankScopeError.code='scope-inactive'`、既に進行中の DB 操作は旧ファイルで完了し得るが新ファイルへ書かない。DB 接続失敗は reject し、再試行可能。ログアウトはアカウント DB を消さず guest に戻す。`scope.test.cjs` は一時 DB による guest/A/B、再開、旧 DB 保持、無効 ID を確認。端末 UI の切替は未検証。
+
+```ts
+const auth = await restoreAuthState();
+const scope = auth.status === 'authenticated' ? userScope(auth.user.id) : guestScope;
+const api = await openLifeBank(scope);
+const state = await api.load();
+// 切替時: api.dispose(); その後に新スコープの openLifeBank(scope)
+```
+
+## 13. 時間型ミッションと「はじめの一歩」
+
+`Quest.completionType` は内部 `Quest`・`quests` 表・既存 `quest:{id}:complete` を維持したまま追加した完了方式。`mobile/src/data/completion.ts` の `deriveCompletionType(kind,title,detail)` は `health`→`distance`、`start2`→`duration`、タイトルに数字＋「分・時間・minute・hour」等、または正本詳細のタイマー説明がある行→`duration`、それ以外→`instant`。`minutes` だけはイベントの見積時間なので時間型の根拠にしない。v1 既存行は移行時に再分類する。`micro` でも「5分聞く」のような明示時間は時間型。「VS Codeを開く」「作品を1つ公開する」は即時型。
+
+`completeQuest` は時間型に `MissionCompletionError.code='timer-required'`、距離型に `distance-required` を返す。時間型を完了する唯一のサービス経路は `startFocusTimer(id)` → `getFocusTimer()` / `pauseFocusTimer(id)` / `resumeFocusTimer(id)` → `canComplete=true` の後に `completeFocusTimer(id)`。開始・停止・再開・読取では報酬なし。`discardFocusTimer(id)` は一致する試行を破棄して `true`、一致しなければ `false`。取消後の古い ID では完了不可。同じミッションを再試行すると0秒から始まる。画面は破棄前に「ミッションを中止しますか？」の確認を出し、続行を安全な既定にする。ダイアログを閉じるだけでは `discardFocusTimer` を呼ばない。取消後は `getFocusTimer()` と `load()` で更新する。
+
+2分の行経路は `startTwoMinute(parentId)` の派生 ID でタイマーを開始し、120秒の有効経過後 `completeFocusTimer(id)`。タイマー内経路は親のタイマー ID で120秒後 `completeFocusTimer(id,'two-minute')`。どちらも派生 `start2` に¥30だけ入金し、元行は未完了。2分未満は `FocusTimerError.code='timer-ineligible'`。他のエラーは `timer-open`、`quest-ineligible`、`timer-clock-unavailable`。端末時計を進めても本番単調時計の有効経過は短縮されない。明示停止中は加算されず、背景中は単調時計が進んだ分だけ加算される。サービス再生成・プロセス終了ではタイマーを失い、未完了の報酬はない。テスト `timer-mandatory.test.cjs` は境界、取消、重複、別領域、v1 移行を注入時計で確認。
+
+```ts
+type FirstStep =
+  | { kind: 'empty'; action: 'create-goal' | 'add-missions'; reason: string }
+  | { kind: 'mission'; mission: {
+      id: number; title: string; goal: Pick<Goal,'id'|'title'> | null;
+      category: GoalCategory; minutes: number; reward: number;
+      completionType: Quest['completionType'];
+    }; action: 'open-mission' | 'start-timer' | 'resume-timer' | 'update-health';
+    canStartImmediately: boolean; reason: string };
+
+getFirstStep(): Promise<FirstStep>
+```
+
+`getFirstStep` は当日生成が必要なら `load()` と同じ規則で作成してから、今日の未完了・未スキップ行、active 目標、ロックされていないスキル、正当な完了方式を調べる。進行中のタイマーがある場合はそれを優先し `resume-timer`、`canStartImmediately=false`。他は所要分、active 状態、エネルギーモード一致、ID 昇順で安定選定。報酬額だけで順位を上げない。目標も対象行もなければ `empty` と次の操作。目標未設定なら `create-goal`、active 目標があれば `add-missions`。SQLite 失敗は reject。`first-step.test.cjs` が除外・安定順・取消/日付/健康方式を検証。
+
+```ts
+const step = await api.getFirstStep();
+if (step.kind === 'mission' && step.action === 'start-timer') {
+  const snapshot = await api.startFocusTimer(step.mission.id);
+  // snapshot.id を保持し、完了まで completeFocusTimer を呼ばない。
+}
+```
+
+## 14. Phase 6 の保存サンプルと領域別リセット
+
+```ts
+// mobile/src/services/life-bank.ts の LifeBankService
+seedDemo(): Promise<{ created: boolean }>
+resetDemo(): Promise<void>
+```
+
+`seedDemo` は現在の領域で目標が1件でもあれば完全な無操作で `{created:false}`。0件なら `samples/goals.json` の表示名・能力メモ・45分を未設定プロフィールにのみ保存し、同ファイルの目標を作る。既存プロフィールがあれば上書きせず、その能力メモと利用可能時間を使う。分解文・初回ミッションは最新正本 `plans.json` と同じ `buildBreakdown` / `pickQuests`、当日シフト・通常モードで生成。プロフィール・目標・行は1排他トランザクションで、二重呼びと途中失敗は重複・部分保存なし。金銭台帳は作らない。成功時は `{created:true}` を返し、画面は `load()` で再取得する。入力引数なし。SQLite 失敗は元のエラーで reject。
+
+`resetDemo` は現在のサービスが開いた **1領域だけ** の `profile`、`goals`、`quests`、`transactions`、`purchases`、`health_sim` と当該 AUTOINCREMENT 採番履歴を1排他トランザクションで削除する。成功後にメモリタイマーを破棄し、エネルギーモードを `normal` に戻す。失敗はロールバックし、タイマーも維持。認証セッションと他領域の DB は変更しない。引数なし・戻り値なし。画面側は必ず2段階確認の最終確認後だけ呼び、取消時は呼ばない。完了後 `load()` すると目標・ミッション・履歴・所有が空、残高と疑似健康が0。テスト `phase6.test.cjs` は T-27/T-28 の正本内容、同時実行、ロールバック、再開、領域分離を検証。
+
+```ts
+const result = await api.seedDemo();
+if (result.created) await api.load(); // 成功した領域の表示を更新する。
+// 2段階確認が両方確定した後だけ:
+await api.resetDemo();
+const empty = await api.load();
+```
+
+## 15. 画面との接続順と互換性
+
+1. 起動時 `restoreAuthState()` の結果が `loading` 以外になるまで認証利用者の旧 state を表示しない。`LifeBankProvider` はその処理を実装済み。`auth-test.tsx` は一時 `useState` を `subscribeAuthState` に置換する必要がある。Google ログイン取消 `null` は現在の表示を保つ。
+2. ログイン、ログアウト、A→B 切替では Provider が領域を変更する。個別画面で保持した目標・残高・購入・トースト・タイマー表示の state も利用者変更時に破棄する。`read` / `run` は旧世代結果を画面へ戻さない。成功 callback は再読込前に呼ばれるため、再読込失敗と DB 操作成功を区別する。
+3. ミッション行は `quest.completionType` で分岐。`duration`→サービスタイマー、`distance`→疑似健康入力、`instant`→既存の直接達成。タイマー内2分完了も120秒のサービス判定が必須。独立 `focus-timer.tsx` のローカル時計を入金判定に使わない。取消は確認後に `discardFocusTimer(id)`。
+4. ホームは `getFirstStep()` の結果を「はじめの一歩」に表示し、「今すぐ始める」を `action` に合わせて接続。推薦だけでは自動入金しない。状態変更・日付復帰・領域切替の後に再取得する。空結果は `create-goal` / `add-missions` の導線を使う。
+5. Store タブ・入口・購入ボタンと旧ランキング画面・入口は B が撤去する。互換 export は残るが新規購入・ランキング公開は拒否。過去の支出は口座明細と残高に残る。旧ランキングの本人取り消しが必要なら `withdrawAssetTotal()` を利用者に明示した導線で扱う。
+6. `getBankSummary()`、`getGoalSkills()`、`getHealthSim()`、`simulateHealth()`、`setEnergyMode()` と入金 `Deposit` は既存 §2・§8・§10 の契約を使用。疑似健康の複数 `deposits` を欠落させない。ゲストのこれら SQLite 機能は Expo Go 対応。Google OAuth は現行 Development Build、実機接続は未検証。
+
+内部 TypeScript 名 `Quest`、表 `quests`、経路 `/quests`、公開関数 `createQuest` / `completeQuest`、参照キー `quest:{id}:complete` は互換性のため維持する。利用者向け表記は B が「ミッション」に置換する。内部リポジトリ `clearAll()` は `resetDemo` の排他トランザクション内専用、`createAuthController(getClient)` は `auth.ts` の状態制御と Node モックテスト用で画面から呼ばない。

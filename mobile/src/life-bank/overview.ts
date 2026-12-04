@@ -43,7 +43,7 @@ export function makeDemo(): DemoOverview {
   const category = '技術・キャリア';
   const earlier = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 19).getTime();
   const quests: Quest[] = demoQuests.map(quest => ({
-    ...quest, goalId: 1, kind: 'normal', energy: 'any', targetKm: null, questDate: date,
+    ...quest, goalId: 1, kind: 'normal', completionType: 'instant', energy: 'any', targetKm: null, questDate: date,
     status: quest.id === 4 ? 'done' : 'todo', createdAt: now.getTime(),
     completedAt: quest.id === 4 ? now.getTime() : null,
   }));

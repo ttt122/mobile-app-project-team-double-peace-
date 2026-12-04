@@ -47,7 +47,7 @@ test('migration creates six empty tables and can run again without losing rows',
   assert.equal(profile.dailyMinutes, 60);
   assert.ok(profile.createdAt > 0);
   await assert.rejects(db.runAsync('INSERT INTO profile (id) VALUES (2)'), /CHECK constraint/);
-  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 1 });
+  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 2 });
 });
 
 test('ref_key uniqueness prevents a second ledger entry after reopening the database', async (t) => {

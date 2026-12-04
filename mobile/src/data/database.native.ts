@@ -1,19 +1,25 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
 import { migrateDatabase } from './schema';
+import { databaseName, guestScope, type DataScope } from './scope';
 
-let databasePromise: Promise<SQLiteDatabase> | undefined;
+const databases = new Map<string, Promise<SQLiteDatabase>>();
 
-export function getLifeBankDatabase(): Promise<SQLiteDatabase> {
-  databasePromise ??= openAndMigrate().catch((error: unknown) => {
-    databasePromise = undefined;
-    throw error;
-  });
-  return databasePromise;
+export function getLifeBankDatabase(scope: DataScope = guestScope): Promise<SQLiteDatabase> {
+  const name = databaseName(scope);
+  let pending = databases.get(name);
+  if (!pending) {
+    pending = openAndMigrate(name).catch((error: unknown) => {
+      databases.delete(name);
+      throw error;
+    });
+    databases.set(name, pending);
+  }
+  return pending;
 }
 
-async function openAndMigrate(): Promise<SQLiteDatabase> {
-  const database = await openDatabaseAsync('life-bank.db');
+async function openAndMigrate(name: string): Promise<SQLiteDatabase> {
+  const database = await openDatabaseAsync(name);
   try {
     await migrateDatabase(database);
     return database;

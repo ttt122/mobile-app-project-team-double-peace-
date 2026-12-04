@@ -1,9 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { deriveCompletionType } from './completion.ts';
+import type { QuestKind } from './models';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const timestampDefault = "(CAST(unixepoch('subsec') * 1000 AS INTEGER))";
 
-const schemaV1 = `
+const schemaV2 = `
   CREATE TABLE profile (
     id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     name TEXT NOT NULL DEFAULT '',
@@ -31,6 +33,7 @@ const schemaV1 = `
     minutes INTEGER NOT NULL DEFAULT 10,
     reward INTEGER NOT NULL DEFAULT 100,
     kind TEXT NOT NULL DEFAULT 'normal' CHECK (kind IN ('normal', 'micro', 'start2', 'health', 'rest')),
+    completion_type TEXT NOT NULL DEFAULT 'instant' CHECK (completion_type IN ('instant', 'duration', 'distance')),
     energy TEXT NOT NULL DEFAULT 'any' CHECK (energy IN ('low', 'normal', 'high', 'any')),
     target_km REAL,
     status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'active', 'done', 'skipped')),
@@ -76,10 +79,23 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   await db.withExclusiveTransactionAsync(async (transaction) => {
     const version = await transaction.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
     if (version?.user_version === SCHEMA_VERSION) return;
-    if (version?.user_version !== 0) {
+    if (version?.user_version !== 0 && version?.user_version !== 1) {
       throw new Error(`Unsupported LIFE BANK database version: ${version?.user_version}`);
     }
-    await transaction.execAsync(schemaV1);
+    if (version.user_version === 0) {
+      await transaction.execAsync(schemaV2);
+    } else {
+      await transaction.execAsync(
+        "ALTER TABLE quests ADD COLUMN completion_type TEXT NOT NULL DEFAULT 'instant' CHECK (completion_type IN ('instant', 'duration', 'distance'))",
+      );
+      const quests = await transaction.getAllAsync<{ id: number; kind: QuestKind; title: string; detail: string }>(
+        'SELECT id, kind, title, detail FROM quests',
+      );
+      for (const quest of quests) {
+        await transaction.runAsync('UPDATE quests SET completion_type = ? WHERE id = ?',
+          deriveCompletionType(quest.kind, quest.title, quest.detail), quest.id);
+      }
+    }
     await transaction.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   });
 }

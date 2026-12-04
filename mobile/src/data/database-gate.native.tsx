@@ -4,6 +4,8 @@ import { Button, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { colors, fontSize } from '@/theme/tokens';
 
 import { getLifeBankDatabase } from './database.native';
+import { guestScope, userScope } from './scope';
+import { restoreAuthState } from '@/services/auth';
 
 export function DatabaseGate({ children }: PropsWithChildren) {
   const [attempt, setAttempt] = useState(0);
@@ -12,7 +14,9 @@ export function DatabaseGate({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    getLifeBankDatabase().then(
+    restoreAuthState().then((auth) => getLifeBankDatabase(
+      auth.status === 'authenticated' ? userScope(auth.user.id) : guestScope,
+    )).then(
       () => {
         if (active) setStatus('ready');
       },

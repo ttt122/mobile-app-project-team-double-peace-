@@ -4,7 +4,7 @@ const test = require('node:test');
 const { storeItems } = require('../src/constants/store-items.ts');
 const { createRepositories } = require('../src/data/repositories.ts');
 const { migrateDatabase } = require('../src/data/schema.ts');
-const { createLifeBankService, LifeBankInputError, StoreBalanceError } = require('../src/services/life-bank.ts');
+const { createLifeBankService, StoreUnavailableError } = require('../src/services/life-bank.ts');
 const { buildBreakdown } = require('../src/services/plans.ts');
 const { openDatabase } = require('./sqlite.cjs');
 
@@ -173,7 +173,7 @@ test('T-07 / T-18: saved skill breakdown and statuses derive from all dated ques
   });
 });
 
-test('T-21 / T-22: fixed catalog, exact shortfall, repeat purchases and matching ledger balance', async (t) => {
+test('Store retirement: new purchases are rejected and historical ownership and spending remain', async (t) => {
   const { api, db, repo, now } = await setup(t);
   assert.deepEqual(storeItems.map(({ name, price }) => [name, price]), [
     ['観葉植物セット', 800], ['アバター：ビジネススーツ', 1500], ['ゴールドテーマ', 2000], ['理想の仕事部屋', 3000],
@@ -181,46 +181,34 @@ test('T-21 / T-22: fixed catalog, exact shortfall, repeat purchases and matching
   ]);
   assert.equal(new Set(storeItems.map(({ itemKey }) => itemKey)).size, 8);
   assert.ok(Object.isFrozen(storeItems) && storeItems.every(Object.isFrozen));
-  await assert.rejects(api.buyItem('missing'), LifeBankInputError);
-  for (const [id, amount] of [10, 50, 200, 500].entries()) await ledgerRow(repo, id + 1, amount, now.getTime());
-  await assertLedgerBalance(api, db, 760);
-  const before = await api.getTransactionHistory();
-  await assert.rejects(api.buyItem('plant-set'), (error) => error instanceof StoreBalanceError
-    && error.message === '残高不足です（あと ¥40 必要です）' && error.shortfall === 40);
-  assert.deepEqual(await api.getTransactionHistory(), before);
-  assert.deepEqual((await api.getStore()).purchases, []);
-
-  await ledgerRow(repo, 5, 840, now.getTime());
-  const first = await api.buyItem('plant-set');
+  await ledgerRow(repo, 1, 1600, now.getTime());
+  const historical = { itemKey: 'plant-set', name: '観葉植物セット', price: 800, createdAt: now.getTime() };
+  const first = await db.runAsync('INSERT INTO purchases (item_key, name, price, created_at) VALUES (?, ?, ?, ?)',
+    historical.itemKey, historical.name, historical.price, historical.createdAt);
+  await repo.transactions.append({ refKey: `purchase:${first.lastInsertRowId}`, type: 'purchase', amount: -800,
+    label: historical.name, createdAt: now.getTime() });
   await assertLedgerBalance(api, db, 800);
-  const second = await api.buyItem('plant-set');
-  await assertLedgerBalance(api, db, 0);
-  assert.equal((await api.getBankSummary()).totalSpent, 1600);
-  assert.notEqual(first.id, second.id);
+  const before = await api.getTransactionHistory();
+  await assert.rejects(api.buyItem('plant-set'), (error) =>
+    error instanceof StoreUnavailableError && error.code === 'store-disabled');
+  await assert.rejects(api.buyItem('missing'), StoreUnavailableError);
+  await assertLedgerBalance(api, db, 800);
+  assert.deepEqual(await api.getTransactionHistory(), before);
   const store = await api.getStore();
-  assert.deepEqual(store.purchases, [first, second]);
-  assert.deepEqual(store.ownedCounts, { 'plant-set': 2 });
-  assert.deepEqual((await api.getTransactionHistory()).slice(0, 2).map(({ refKey, type, amount, label, category }) =>
-    ({ refKey, type, amount, label, category })), [second, first].map(({ id }) => ({
-    refKey: `purchase:${id}`, type: 'purchase', amount: -800, label: '観葉植物セット', category: '',
-  })));
-  await assert.rejects(api.buyItem('luxury-home'), { message: '残高不足です（あと ¥100,000 必要です）' });
+  assert.equal(store.purchases.length, 1);
+  assert.deepEqual(store.ownedCounts, { 'plant-set': 1 });
+  assert.equal((await api.getBankSummary()).totalSpent, 800);
 });
 
-test('T-21 / T-22: ledger failure rolls back ownership and competing purchases cannot overspend', async (t) => {
+test('Store retirement: concurrent purchase calls cannot affect goals, rewards or legacy records', async (t) => {
   const { api, repo, db, now } = await setup(t);
   await ledgerRow(repo, 1, 800, now.getTime());
-  await db.execAsync(`CREATE TRIGGER reject_purchase BEFORE INSERT ON transactions WHEN NEW.type = 'purchase'
-    BEGIN SELECT RAISE(ABORT, 'test ledger write failure'); END;`);
-  await assert.rejects(api.buyItem('plant-set'), /test ledger write failure/);
+  const results = await Promise.allSettled([api.buyItem('plant-set'), api.buyItem('plant-set')]);
+  assert.deepEqual(results.map((result) => result.status), ['rejected', 'rejected']);
+  assert.ok(results.every((result) => result.reason?.code === 'store-disabled'));
   assert.deepEqual((await api.getStore()).purchases, []);
   await assertLedgerBalance(api, db, 800);
-  await db.execAsync('DROP TRIGGER reject_purchase');
-
-  const results = await Promise.allSettled([api.buyItem('plant-set'), api.buyItem('plant-set')]);
-  assert.equal(results[0].status, 'fulfilled');
-  assert.equal(results[1].status, 'rejected');
-  assert.equal(results[1].reason.shortfall, 800);
-  assert.equal((await api.getStore()).ownedCounts['plant-set'], 1);
-  await assertLedgerBalance(api, db, 0);
+  const id = await api.createGoal({ title: '続ける', category: 'その他', deadline: '' });
+  assert.equal((await api.load()).goals[0].id, id);
+  assert.equal((await api.load()).wallet.balance, 800);
 });

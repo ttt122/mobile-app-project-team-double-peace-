@@ -83,11 +83,10 @@ export function pickQuests(
   return [micro, ...selected];
 }
 
-const questPriority: Record<Quest['kind'], number> = {
-  micro: 0, start2: 0, normal: 1, health: 2, rest: 2,
-};
-
-export function nextAction(quests: readonly Quest[]): Quest | undefined {
+export function nextAction(quests: readonly Quest[], mode: EnergyMode = 'normal'): Quest | undefined {
   return quests.filter(({ status }) => status === 'todo' || status === 'active')
-    .sort((a, b) => questPriority[a.kind] - questPriority[b.kind] || a.minutes - b.minutes)[0];
+    .sort((a, b) => a.minutes - b.minutes
+      || Number(b.status === 'active') - Number(a.status === 'active')
+      || Number(b.energy === mode || b.energy === 'any') - Number(a.energy === mode || a.energy === 'any')
+      || a.id - b.id)[0];
 }

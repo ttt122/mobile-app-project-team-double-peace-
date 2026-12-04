@@ -1,9 +1,16 @@
 import * as WebBrowser from 'expo-web-browser';
 import * as Crypto from 'expo-crypto';
-
-import { getSupabase } from '../lib/supabase';
+import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
+import { createAuthController, type AuthState } from './auth-session';
 
 const redirectTo = 'dabblepeace-lifebank://auth-test';
+
+const controller = createAuthController(() => isSupabaseConfigured() ? getSupabase().auth : null);
+export type { AuthState };
+export const getAuthState = controller.getState;
+export const subscribeAuthState = controller.subscribe;
+export const restoreAuthState = controller.restore;
+export const refreshAuthState = controller.refresh;
 
 function preparePKCE() {
   if (!globalThis.crypto) {
@@ -43,6 +50,7 @@ export async function signInWithGoogle() {
   preparePKCE();
 
   const supabase = getSupabase();
+  controller.connect();
 
 
   const { data, error } =
@@ -106,15 +114,10 @@ export async function signInWithGoogle() {
     throw response.error;
   }
 
+  if (response.data.user) controller.acceptUser(response.data.user);
   return response.data.user;
 }
 
 export async function signOut() {
-  const { error } = await getSupabase().auth.signOut({
-    scope: 'local',
-  });
-
-  if (error) {
-    throw error;
-  }
+  await controller.signOut();
 }

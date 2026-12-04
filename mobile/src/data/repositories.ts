@@ -1,15 +1,23 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { Goal, GoalStatus, HealthSim, LedgerTotals, Profile, Purchase, Quest, QuestStatus, WalletTransaction } from './models';
+import { deriveCompletionType } from './completion.ts';
 
 type QueryConnection = Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>;
 type NewTransaction = Omit<WalletTransaction, 'id' | 'category'> & { category?: string };
-type NewQuest = Omit<Quest, 'id' | 'status' | 'completedAt' | 'targetKm'> & { targetKm?: number | null };
+type NewQuest = Omit<Quest, 'id' | 'status' | 'completedAt' | 'targetKm' | 'completionType'> & { targetKm?: number | null };
 const questColumns = `id, goal_id AS goalId, title, detail, skill, minutes, reward, kind, energy,
-  target_km AS targetKm, status, quest_date AS questDate, created_at AS createdAt, completed_at AS completedAt`;
+  completion_type AS completionType, target_km AS targetKm, status, quest_date AS questDate,
+  created_at AS createdAt, completed_at AS completedAt`;
 
 export function createRepositories(db: QueryConnection) {
   return {
+    async clearAll(): Promise<void> {
+      for (const table of ['quests', 'goals', 'profile', 'transactions', 'purchases', 'health_sim']) {
+        await db.runAsync(`DELETE FROM ${table}`);
+      }
+      await db.runAsync("DELETE FROM sqlite_sequence WHERE name IN ('goals', 'quests', 'transactions', 'purchases')");
+    },
     profile: {
       get: () => db.getFirstAsync<Profile>(
         `SELECT id, name, ability_note AS abilityNote, daily_minutes AS dailyMinutes,
@@ -51,9 +59,10 @@ export function createRepositories(db: QueryConnection) {
       ),
       create: ({ goalId, title, detail, skill, minutes, reward, kind, energy, targetKm = null, questDate, createdAt }: NewQuest) =>
         db.runAsync(
-          `INSERT INTO quests (goal_id, title, detail, skill, minutes, reward, kind, energy, target_km, quest_date, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          goalId, title, detail, skill, minutes, reward, kind, energy, targetKm, questDate, createdAt,
+          `INSERT INTO quests (goal_id, title, detail, skill, minutes, reward, kind, energy, completion_type, target_km, quest_date, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          goalId, title, detail, skill, minutes, reward, kind, energy,
+          deriveCompletionType(kind, title, detail), targetKm, questDate, createdAt,
         ),
       setStatus: (id: number, status: QuestStatus, completedAt: number | null = null) =>
         db.runAsync('UPDATE quests SET status = ?, completed_at = ? WHERE id = ?', status, completedAt, id),
@@ -124,10 +133,6 @@ export function createRepositories(db: QueryConnection) {
     purchases: {
       list: () => db.getAllAsync<Purchase>(
         'SELECT id, item_key AS itemKey, name, price, created_at AS createdAt FROM purchases ORDER BY id',
-      ),
-      create: ({ itemKey, name, price, createdAt }: Omit<Purchase, 'id'>) => db.runAsync(
-        'INSERT INTO purchases (item_key, name, price, created_at) VALUES (?, ?, ?, ?)',
-        itemKey, name, price, createdAt,
       ),
     },
     health: {

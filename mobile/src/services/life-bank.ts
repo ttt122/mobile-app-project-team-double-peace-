@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import sample from '../../../life-bank-handoff/samples/goals.json' with { type: 'json' };
 
 import { storeItems, type StoreItem } from '../constants/store-items.ts';
 import type { EnergyMode, Goal, GoalStatus, HealthSim, Profile, Purchase, Quest } from '../data/models';
@@ -6,7 +7,7 @@ import { createRepositories } from '../data/repositories.ts';
 import { getBankSummary } from './bank.ts';
 import { dateIndex, localDate } from './date.ts';
 import { reachedHealthQuests } from './health.ts';
-import { buildBreakdown, pickQuests, resolveCategory } from './plans.ts';
+import { buildBreakdown, nextAction, pickQuests, resolveCategory } from './plans.ts';
 import { getGoalSkills } from './skills.ts';
 
 type Repositories = ReturnType<typeof createRepositories>;
@@ -19,6 +20,14 @@ export type GoalProgress = { total: number; done: number; earned: number; percen
 export type Deposit = { amount: number; title: string };
 export type HealthSimInput = Pick<HealthSim, 'steps' | 'runKm' | 'sleepHours'>;
 export type HealthSimResult = { health: HealthSimInput; deposits: (Deposit & { questId: number })[] };
+export type FirstStep =
+  | { kind: 'empty'; action: 'create-goal' | 'add-missions'; reason: string }
+  | { kind: 'mission'; mission: {
+      id: number; title: string; goal: Pick<Goal, 'id' | 'title'> | null;
+      category: Goal['category']; minutes: number; reward: number;
+      completionType: Quest['completionType'];
+    }; action: 'open-mission' | 'start-timer' | 'resume-timer' | 'update-health';
+    canStartImmediately: boolean; reason: string };
 export type StoreSnapshot = {
   balance: number;
   catalog: readonly StoreItem[];
@@ -46,6 +55,14 @@ type FocusTimer = {
 };
 
 export class LifeBankInputError extends Error {}
+export class LifeBankScopeError extends Error {
+  readonly code = 'scope-inactive';
+  constructor() { super('scope-inactive'); }
+}
+export class MissionCompletionError extends LifeBankInputError {
+  readonly code: 'timer-required' | 'distance-required';
+  constructor(code: MissionCompletionError['code']) { super(code); this.code = code; }
+}
 export class StoreBalanceError extends LifeBankInputError {
   readonly shortfall: number;
 
@@ -54,9 +71,13 @@ export class StoreBalanceError extends LifeBankInputError {
     this.shortfall = shortfall;
   }
 }
+export class StoreUnavailableError extends LifeBankInputError {
+  readonly code = 'store-disabled';
+  constructor() { super('ストアは現在利用できません。'); }
+}
 
 export class FocusTimerError extends LifeBankInputError {
-  readonly code: 'timer-open' | 'timer-ineligible' | 'quest-ineligible';
+  readonly code: 'timer-open' | 'timer-ineligible' | 'quest-ineligible' | 'timer-clock-unavailable';
 
   constructor(code: FocusTimerError['code']) {
     super(code);
@@ -121,8 +142,12 @@ function isOpenQuest(quest: Quest | null): quest is Quest {
   return quest?.status === 'todo' || quest?.status === 'active';
 }
 
+async function hasActiveGoal(repo: Repositories, quest: Quest): Promise<boolean> {
+  return quest.goalId === null || (await repo.goals.find(quest.goalId))?.status === 'active';
+}
+
 function canDeriveTwoMinute(quest: Quest): boolean {
-  return quest.minutes > 2 && quest.kind !== 'start2';
+  return quest.minutes > 2 && quest.kind !== 'start2' && quest.completionType !== 'distance';
 }
 
 async function deriveTwoMinute(repo: Repositories, quest: Quest, now: Date): Promise<Quest> {
@@ -139,6 +164,9 @@ async function deriveTwoMinute(repo: Repositories, quest: Quest, now: Date): Pro
 }
 
 async function depositQuest(repo: Repositories, quest: Quest, now: Date): Promise<Deposit | null> {
+  if (!Number.isSafeInteger(quest.reward) || quest.reward <= 0) {
+    throw new LifeBankInputError('報酬額が不正です。');
+  }
   const goal = quest.goalId === null ? null : await repo.goals.find(quest.goalId);
   const createdAt = now.getTime();
   const deposited = await repo.transactions.append({
@@ -166,13 +194,27 @@ function observeTimer(timer: FocusTimer, now: number): FocusTimerSnapshot {
   };
 }
 
-export function createLifeBankService(database: Database, clock: DateProvider = () => new Date()) {
+const systemClock: DateProvider = () => new Date();
+function monotonicClock(): number {
+  const value = globalThis.performance?.now();
+  if (value === undefined || !Number.isFinite(value)) throw new FocusTimerError('timer-clock-unavailable');
+  return value;
+}
+
+export function createLifeBankService(
+  database: Database, clock: DateProvider = systemClock,
+  elapsedClock: () => number = clock === systemClock ? monotonicClock : () => clock().getTime(),
+) {
   let pending: Promise<unknown> = Promise.resolve();
   let energyMode: EnergyMode = 'normal';
   let timer: FocusTimer | null = null;
+  let disposed = false;
 
   function enqueue<T>(work: () => T | Promise<T>): Promise<T> {
-    const next = pending.then(work);
+    const next = pending.then(() => {
+      if (disposed) throw new LifeBankScopeError();
+      return work();
+    });
     pending = next.catch(() => {});
     return next;
   }
@@ -192,7 +234,7 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
   function changePause(id: symbol, paused: boolean): Promise<FocusTimerSnapshot | null> {
     return enqueue(() => {
       if (!timer || timer.id !== id) return null;
-      const now = clock().getTime();
+      const now = elapsedClock();
       const snapshot = observeTimer(timer, now);
       if (snapshot.canComplete || timer.paused === paused) return snapshot;
       timer.paused = paused;
@@ -202,6 +244,7 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
   }
 
   return {
+    dispose: () => { disposed = true; timer = null; },
     load: () => transact(async (repo, now) => {
       const profile = (await repo.profile.get()) ?? defaultProfile;
       const goals = await repo.goals.list();
@@ -233,6 +276,58 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
 
     getGoalSkills: (goalId: number) => transact((repo) => getGoalSkills(repo, goalId)),
 
+    getFirstStep: () => transact(async (repo, now): Promise<FirstStep> => {
+      const goals = await repo.goals.list();
+      const profile = (await repo.profile.get()) ?? defaultProfile;
+      await generateToday(repo, goals, profile.dailyMinutes, now, energyMode);
+      const goalById = new Map(goals.map((goal) => [goal.id, goal]));
+      const date = localDate(now);
+      const activeTimer = timer && await repo.quests.find(timer.quest.id);
+      const candidates = activeTimer && isOpenQuest(activeTimer)
+        ? [activeTimer]
+        : await repo.quests.listForDate(date);
+      const skillStatus = new Map<number, Map<string, string>>();
+      const eligible: Quest[] = [];
+      for (const quest of candidates) {
+        if (!isOpenQuest(quest) || !Number.isSafeInteger(quest.minutes) || quest.minutes < 1
+          || !Number.isSafeInteger(quest.reward) || quest.reward <= 0) continue;
+        if (quest.completionType === 'distance' && (quest.targetKm === null || quest.kind !== 'health')) continue;
+        if (quest.questDate !== date && quest.id !== activeTimer?.id) continue;
+        if (quest.goalId !== null) {
+          const goal = goalById.get(quest.goalId);
+          if (goal?.status !== 'active') continue;
+          if (quest.skill) {
+            let statuses = skillStatus.get(goal.id);
+            if (!statuses) {
+              const skills = await getGoalSkills(repo, goal.id);
+              statuses = new Map(skills?.skills.map((skill) => [skill.name, skill.status]));
+              skillStatus.set(goal.id, statuses);
+            }
+            if (statuses.get(quest.skill) === 'locked' || !statuses.has(quest.skill)) continue;
+          }
+        }
+        eligible.push(quest);
+      }
+      const chosen = nextAction(eligible, energyMode);
+      if (!chosen) return {
+        kind: 'empty', action: goals.some((goal) => goal.status === 'active') ? 'add-missions' : 'create-goal',
+        reason: '今すぐ始められるミッションがありません。',
+      };
+      const goal = chosen.goalId === null ? null : goalById.get(chosen.goalId) ?? null;
+      const active = chosen.id === activeTimer?.id;
+      return {
+        kind: 'mission',
+        mission: { id: chosen.id, title: chosen.title,
+          goal: goal ? { id: goal.id, title: goal.title } : null,
+          category: goal?.category ?? (chosen.kind === 'health' ? '健康・運動' : 'その他'),
+          minutes: chosen.minutes, reward: chosen.reward, completionType: chosen.completionType },
+        action: active ? 'resume-timer' : chosen.completionType === 'duration' ? 'start-timer'
+          : chosen.completionType === 'distance' ? 'update-health' : 'open-mission',
+        canStartImmediately: !active,
+        reason: active ? '進行中のタイマーがあります。' : '短い時間で始められます。',
+      };
+    }),
+
     getStore: () => transact(async (repo): Promise<StoreSnapshot> => {
       const { balance } = await repo.transactions.getTotals();
       const purchases = await repo.purchases.list();
@@ -241,21 +336,7 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
       return { balance, catalog: storeItems, ownedCounts: Object.fromEntries(counts), purchases };
     }),
 
-    buyItem: (itemKey: string) => transact(async (repo, now): Promise<Purchase> => {
-      const item = storeItems.find((entry) => entry.itemKey === itemKey);
-      if (!item) throw new LifeBankInputError('商品が見つかりません。');
-      const { balance } = await repo.transactions.getTotals();
-      if (balance < item.price) throw new StoreBalanceError(item.price - balance);
-
-      const purchase = { ...item, createdAt: now.getTime() };
-      const { lastInsertRowId: id } = await repo.purchases.create(purchase);
-      const recorded = await repo.transactions.append({
-        refKey: `purchase:${id}`, type: 'purchase', amount: -item.price,
-        label: item.name, createdAt: purchase.createdAt,
-      });
-      if (!recorded) throw new Error(`Purchase ledger entry already exists: ${id}`);
-      return { id, ...purchase };
-    }),
+    buyItem: (_itemKey: string): Promise<Purchase> => enqueue(() => { throw new StoreUnavailableError(); }),
 
     saveProfile: (input: ProfileInput) => transact(async (repo) => {
       if (input.name.length > 40 || input.abilityNote.length > 200) {
@@ -286,6 +367,35 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
       });
       await addBatch(repo, { id, category }, profile.dailyMinutes, localDate(now), createdAt, 0, energyMode);
       return id;
+    }),
+
+    seedDemo: () => transact(async (repo, now): Promise<{ created: boolean }> => {
+      if ((await repo.goals.list()).length > 0) return { created: false };
+      const existingProfile = await repo.profile.get();
+      if (!existingProfile) {
+        await repo.profile.save({
+          name: sample.profile.name, abilityNote: sample.profile.ability_note,
+          dailyMinutes: sample.profile.daily_minutes,
+        });
+      }
+      const profile = existingProfile ?? {
+        name: sample.profile.name, abilityNote: sample.profile.ability_note,
+        dailyMinutes: sample.profile.daily_minutes,
+      };
+      const category = resolveCategory(sample.goal.category);
+      const { lastInsertRowId: id } = await repo.goals.create({
+        title: sample.goal.title, category, deadline: sample.goal.deadline,
+        breakdown: JSON.stringify(buildBreakdown(sample.goal.title, category, profile.abilityNote)),
+        createdAt: now.getTime(),
+      });
+      await addBatch(repo, { id, category }, profile.dailyMinutes, localDate(now), now.getTime(), 0, 'normal');
+      return { created: true };
+    }),
+
+    resetDemo: () => enqueue(async (): Promise<void> => {
+      await inTransaction(async (repo) => { await repo.clearAll(); });
+      timer = null;
+      energyMode = 'normal';
     }),
 
     setGoalStatus: (id: number, status: GoalStatus) =>
@@ -337,7 +447,10 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
 
     completeQuest: (id: number) => transact(async (repo, now) => {
       const quest = await repo.quests.find(id);
-      return isOpenQuest(quest) ? depositQuest(repo, quest, now) : null;
+      if (!isOpenQuest(quest) || !(await hasActiveGoal(repo, quest))) return null;
+      if (quest.completionType === 'duration') throw new MissionCompletionError('timer-required');
+      if (quest.completionType === 'distance') throw new MissionCompletionError('distance-required');
+      return depositQuest(repo, quest, now);
     }),
 
     createHealthQuest: (targetKm: number) => transact(async (repo, now) => {
@@ -378,22 +491,28 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
 
     startTwoMinute: (questId: number) => transact(async (repo, now) => {
       const quest = await repo.quests.find(questId);
-      if (!isOpenQuest(quest) || !canDeriveTwoMinute(quest)) throw new FocusTimerError('quest-ineligible');
+      if (!isOpenQuest(quest) || !(await hasActiveGoal(repo, quest)) || !canDeriveTwoMinute(quest)) {
+        throw new FocusTimerError('quest-ineligible');
+      }
       return deriveTwoMinute(repo, quest, now);
     }),
 
     startFocusTimer: (questId: number) => enqueue(async () => {
       if (timer) throw new FocusTimerError('timer-open');
-      const quest = await inTransaction((repo) => repo.quests.find(questId));
-      if (!isOpenQuest(quest) || !Number.isSafeInteger(quest.minutes) || quest.minutes < 1) {
+      const quest = await inTransaction(async (repo) => {
+        const found = await repo.quests.find(questId);
+        return found && await hasActiveGoal(repo, found) ? found : null;
+      });
+      if (!isOpenQuest(quest) || quest.completionType === 'distance'
+        || !Number.isSafeInteger(quest.minutes) || quest.minutes < 1) {
         throw new FocusTimerError('quest-ineligible');
       }
-      const now = clock().getTime();
+      const now = elapsedClock();
       timer = { id: Symbol(), quest, paused: false, elapsedMs: 0, observedAt: now };
       return observeTimer(timer, now);
     }),
 
-    getFocusTimer: () => enqueue(() => timer ? observeTimer(timer, clock().getTime()) : null),
+    getFocusTimer: () => enqueue(() => timer ? observeTimer(timer, elapsedClock()) : null),
     pauseFocusTimer: (id: symbol) => changePause(id, true),
     resumeFocusTimer: (id: symbol) => changePause(id, false),
     discardFocusTimer: (id: symbol) => enqueue(() => {
@@ -405,14 +524,14 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
     completeFocusTimer: (id: symbol, completion: TimerCompletion = 'full') => enqueue(async () => {
       const active = timer;
       if (!active || active.id !== id) return null;
-      const snapshot = observeTimer(active, clock().getTime());
+      const snapshot = observeTimer(active, elapsedClock());
       const eligible = completion === 'full' ? snapshot.canComplete
         : completion === 'two-minute' && snapshot.canCompleteTwoMinute;
       if (!eligible) throw new FocusTimerError('timer-ineligible');
 
       const deposit = await inTransaction(async (repo, now) => {
         const quest = await repo.quests.find(active.quest.id);
-        if (!isOpenQuest(quest)) return null;
+        if (!isOpenQuest(quest) || !(await hasActiveGoal(repo, quest))) return null;
         if (completion === 'full') return depositQuest(repo, quest, now);
         const derived = await deriveTwoMinute(repo, quest, now);
         return isOpenQuest(derived) ? depositQuest(repo, derived, now) : null;

@@ -1,8 +1,8 @@
-# 17. バックエンド接続仕様（Phase 1–4）
+# 17. バックエンド接続仕様（Phase 1–5）
 
 対象は外側の `mobile/`。フロントエンドからは `mobile/src/services/life-bank.ts` の `LifeBankService` を入口とし、開いたサービスインスタンスを画面間・バックグラウンド復帰時にも再利用する。既存のネイティブ側 `openLifeBank()` は DB を開いてサービスを返し、Web 側の同名関数は `null` を返す。タイマーのモーダル、表示更新、入金演出、モード選択と最終6タブ構成はフロントエンド担当範囲。
 
-Phase 4 の口座・スキル・ストアの接続は §8 を参照。
+Phase 4 の口座・スキル・ストアの接続は §8、Phase 5 の疑似ヘルス連携は §10 を参照。
 
 ## 1. 初期化とエラー
 
@@ -43,12 +43,13 @@ type LifeBankState = {
   history: WalletTransaction[];
   todayIncome: number;
   completedToday: number;
+  health: HealthSimInput;
 };
 ```
 
 | 呼び出し | 成功時・入力エラー |
 |---|---|
-| `load(): Promise<LifeBankState>` | 現在モードで当日分のない active 目標に生成し、最新状態を返す。プロフィール未保存時は `name=''`、`abilityNote=''`、`dailyMinutes=60`。目標は全状態、クエストは当日分のみ、それぞれ ID 昇順。目標進捗は全日付の `done/total`、達成報酬合計と整数%（四捨五入）。履歴は新しい順に最大200件。残高は台帳全件の合計。当日収入は正の取引、達成件数は `completedAt` を当日ローカル時刻で集計。 |
+| `load(): Promise<LifeBankState>` | 現在モードで当日分のない active 目標に生成し、最新状態を返す。プロフィール未保存時は `name=''`、`abilityNote=''`、`dailyMinutes=60`。目標は全状態、クエストは当日分のみ、それぞれ ID 昇順。目標進捗は全日付の `done/total`、達成報酬合計と整数%（四捨五入）。履歴は新しい順に最大200件。残高は台帳全件の合計。当日収入は正の取引、達成件数は `completedAt` を当日ローカル時刻で集計。`health` は §10 の当日取得規則に従う。 |
 | `saveProfile(input: ProfileInput): Promise<void>` | 表示名40文字以内・能力メモ200文字以内（前後の空白を除く前に長さを確認し、保存時に trim）。利用可能分は `5..600` の整数文字列。範囲外は `LifeBankInputError`。既存の目標分解とクエストは保持。 |
 | `createGoal(input: GoalInput): Promise<number>` | active 目標と初回バッチを同一トランザクションで作成し、目標 ID を返す。タイトルは trim 後1〜80文字。期限は trim 後に空文字または実在する `YYYY-MM-DD`。無効なら `LifeBankInputError`。未知カテゴリは `その他`。保存済みプロフィールの能力メモを分解 JSON に記録。 |
 | `setGoalStatus(id: number, status: GoalStatus): Promise<void>` | 状態を変更する。該当 ID がなければ変更なし。再生成は後続操作の規則に従う。 |
@@ -160,9 +161,9 @@ type Purchase = { id: number; itemKey: string; name: string; price: number; crea
 type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simDate: string; updatedAt: number };
 ```
 
-`Goal.breakdown` は `Breakdown` の JSON 文字列。新規生成では最初の `requires` は空文字で、型上は旧データの `null` も扱う。`health` は基盤の読み取りのみ提供する。
+`Goal.breakdown` は `Breakdown` の JSON 文字列。新規生成では最初の `requires` は空文字で、型上は旧データの `null` も扱う。`health` は ID 1 の疑似データ行を読み書きする。
 
-`createRepositories(db: Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>)` は次のオブジェクトを返す。`RunResult` は `SQLiteRunResult`（`changes`, `lastInsertRowId`）。リポジトリはアプリ入力検証や複数操作のトランザクションを行わず、SQL エラーは reject する。フロントエンドの書き込みは §2–3 のサービスを使う。
+`createRepositories(db: Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>)` は次のオブジェクトを返す。`RunResult` は `SQLiteRunResult`（`changes`, `lastInsertRowId`）。リポジトリはアプリ入力検証や複数操作のトランザクションを行わず、SQL エラーは reject する。フロントエンドの書き込みには `LifeBankService` を使う。
 
 | グループ | メソッドと戻り値 |
 |---|---|
@@ -171,7 +172,7 @@ type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simD
 | `quests` | `listForDate(date: string): Promise<Quest[]>`（ID 順）、`find(id: number): Promise<Quest \| null>`、`findTwoMinute(title: string): Promise<Quest \| null>`（派生種別とタイトル一致の最小 ID）、`create(input: Omit<Quest, 'id' \| 'status' \| 'completedAt' \| 'targetKm'> & { targetKm?: number \| null }): Promise<RunResult>`（todo、既定 `targetKm=null`）、`setStatus(id: number, status: QuestStatus, completedAt?: number \| null): Promise<RunResult>`（時刻省略時 `null`）、`removeForGoal(id: number): Promise<RunResult>`、`getProgress(): Promise<{goalId: number; total: number; done: number; earned: number}[]>`（目標ごとに全日付）、`countCompletedBetween(start: number, end: number): Promise<number>`（`[start,end)`）。 |
 | `transactions` | `append(input: Omit<WalletTransaction, 'id' \| 'category'> & { category?: string }): Promise<boolean>`（カテゴリ既定 `''`、一意キー衝突は `false`）、`listRecent(): Promise<WalletTransaction[]>`（作成日時・ID とも降順、最大200件）、`getTotals(): Promise<LedgerTotals>`（全台帳、支出合計は正の値。SQLite が集計行を返さない場合 `Error`）、`incomeBetween(start: number, end: number): Promise<number>`（`[start,end)` の正の金額のみ）。 |
 | `purchases` | `list(): Promise<Purchase[]>`（ID 順）、`create(input: Omit<Purchase, 'id'>): Promise<RunResult>`（購入行のみ。アプリでは残高検査・台帳記録とまとめて `buyItem` を呼ぶ）。 |
-| `health` | `get(): Promise<HealthSim \| null>`（ID 1）。 |
+| `health` | `get(): Promise<HealthSim \| null>`（ID 1）、`save(values: Omit<HealthSim, 'id'>): Promise<RunResult>`（ID 1 に全項目を上書き）。日付・値の検証は呼び出し元で行う。SQLite の失敗時は reject。 |
 
 ## 6. Phase 1–2 フロントエンドとの接点
 
@@ -344,3 +345,32 @@ buyItem(itemKey: string): Promise<Purchase>
 - `publishAssetTotal(totalAssets: number): Promise<void>` は0以上の安全な整数を自分のアカウントに登録・更新する。`withdrawAssetTotal(): Promise<void>` は自分の行を削除する。どちらも失敗時は reject する。ログアウトだけでは共有済みの行は残るため、掲載を止める場合は「参加を取り消す」を使う。
 - Supabase は認証IDと残高を非公開スキーマに保存する。ランキングの応答にメール、氏名、認証IDは含まれない。サンプルモードと実データの行を表示できない状態では、画面に「サンプルランキング」と明記し、日付を種にランダム生成したニックネームと5万〜100万円の架空資産で15人を順位付けする。架空の行は画面用データで、Supabaseには登録しない。
 - 接続先のSupabaseで `supabase/migrations/20261203023702_asset_leaderboard.sql` の適用が必要。`life_bank_rank_private` は Data API の公開対象に追加しない。`supabase/tests/asset_leaderboard.sql` は空の検証用DBで `psql -v ON_ERROR_STOP=1 -f` に渡す。Googleログインは既存のDevelopment Buildを使う。
+
+## 10. Phase 5 の疑似ヘルス連携
+
+既存の `LifeBankService` インスタンスを使う。サービスの引数には数値を渡す。
+
+```ts
+// mobile/src/services/life-bank.ts
+type HealthSimInput = { steps: number; runKm: number; sleepHours: number };
+type HealthSimResult = {
+  health: HealthSimInput;
+  deposits: (Deposit & { questId: number })[];
+};
+
+getHealthSim(): Promise<HealthSimInput>
+createHealthQuest(targetKm: number): Promise<number>
+simulateHealth(input: HealthSimInput): Promise<HealthSimResult>
+```
+
+- `getHealthSim()` と `load().health` は、保存行の `simDate` が端末の当日と一致すれば3項目を返す。未保存または日付が異なる場合は `{ steps: 0, runKm: 0, sleepHours: 0 }`。`getHealthSim()` は読み取り専用で、クエスト生成も行わない。
+- `createHealthQuest` は当日の `todo` クエストを作成し、その ID を返す。`targetKm` は有限の数値で 0.1〜50 km。報酬は `Math.round(targetKm * 500)`、所要分は `Math.max(5, Math.round(targetKm * 10))`。`kind='health'`、`goalId=null`、`energy='any'`、タイトルは `{targetKm}km走る`、`detail` と `skill` は空文字。作成した行は次の疑似データ更新で判定対象になる。
+- `simulateHealth` は `steps` を 0〜200,000 の整数、`runKm` を 0〜200 km、`sleepHours` を 0〜24 時間の有限の数値として受け取る。ID 1 の保存行を当日の日付とともに上書きする。当日の `kind='health'`、`status !== 'done'`（`skipped` を含む）、`targetKm !== null` を満たす行のうち、`runKm >= targetKm` の行を達成する。歩数と睡眠は表示用。保存・達成・台帳入金は同一トランザクション。
+- `health` は保存した値。`deposits` は新規入金分の `{ questId, amount, title }` をクエスト ID の昇順で返し、入金がなければ空配列。入金参照キーは `quest:{id}:complete`。既存キーのクエストは `done` へ更新でき、新規入金の一覧には加えない。更新後のクエスト一覧・残高は `load()` で取得できる。
+- 行からの即時達成とタイマー経由の達成は §2–3 の既存ルールに従う。ヘルスの自動達成でも同じ参照キーを使う。
+- 数値の範囲外、数値以外、非有限値、整数でない歩数では `LifeBankInputError` を reject する。違反項目の日本語メッセージを `message` に持つ。SQLite の失敗時はロールバックし、元のエラーを reject する。
+- 入力画面には「実際のヘルスアプリとは連携していません。手入力の疑似データです」と表示する。自動達成の入金演出には `deposits` を使う。
+
+内部の `reachedHealthQuests(quests: readonly Quest[], runKm: number): Quest[]`（`mobile/src/services/health.ts`）は呼び出し元が渡す当日分の行を距離条件で絞り、入力順を維持する同期関数。型と検証済み距離を前提とし、入出力処理や入力エラー契約は持たない。手入力と SQLite 読み書きはこの判定関数の外で扱う。
+
+内部の `readHealthSim(repo: ReturnType<typeof createRepositories>, date: string): Promise<HealthSimInput>` は `getHealthSim()` と `load()` の共通読み取り処理。呼び出し時点の端末ローカル日付を受け取り、SQLite の読み取り失敗時は reject する。

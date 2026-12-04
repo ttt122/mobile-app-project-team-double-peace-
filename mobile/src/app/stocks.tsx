@@ -5,21 +5,12 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Action } from '@/life-bank/interactions';
 import { formatYen } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
+import { sampleRanks, type SampleAssetRank } from '@/life-bank/sample-ranking';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
 import {
   LeaderboardUnavailableError, loadAssetLeaderboard, publishAssetTotal, withdrawAssetTotal, type AssetRank,
 } from '@/services/leaderboard';
-
-const sampleRanks: readonly AssetRank[] = [
-  24800, 21600, 18650, 16580, 14320, 12800, 11350, 9800, 8650, 7420,
-  6150, 4980, 3850, 2670, 1240,
-].map((totalAssets, index) => ({
-  position: index + 1,
-  participant: String(index + 1).padStart(2, '0'),
-  totalAssets,
-  isMe: false,
-}));
 
 type Board = { status: 'loading' | 'signed-out' | 'unavailable' | 'error' }
   | { status: 'ready'; entries: AssetRank[] };
@@ -110,13 +101,15 @@ export default function StocksScreen() {
   );
 }
 
-function RankList({ entries }: { entries: readonly AssetRank[] }) {
+function RankList({ entries }: { entries: readonly (AssetRank | SampleAssetRank)[] }) {
   return (
     <View style={styles.list}>
       {entries.map((entry, index) => (
         <View key={entry.participant} style={[styles.row, index > 0 && styles.divider, entry.isMe && styles.me]}>
           <Text style={styles.position}>{entry.position}位</Text>
-          <Text style={[typography.body, styles.participant]}>{entry.isMe ? 'あなた' : `参加者 ${entry.participant}`}</Text>
+          <Text style={[typography.body, styles.participant]}>
+            {'displayName' in entry ? entry.displayName : entry.isMe ? 'あなた' : `参加者 ${entry.participant}`}
+          </Text>
           <Text style={[typography.strong, typography.number]}>{formatYen(entry.totalAssets)}</Text>
         </View>
       ))}

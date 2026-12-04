@@ -1,10 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { storeItems, type StoreItem } from '../constants/store-items.ts';
-import type { EnergyMode, Goal, GoalStatus, Profile, Purchase, Quest } from '../data/models';
+import type { EnergyMode, Goal, GoalStatus, HealthSim, Profile, Purchase, Quest } from '../data/models';
 import { createRepositories } from '../data/repositories.ts';
 import { getBankSummary } from './bank.ts';
 import { dateIndex, localDate } from './date.ts';
+import { reachedHealthQuests } from './health.ts';
 import { buildBreakdown, pickQuests, resolveCategory } from './plans.ts';
 import { getGoalSkills } from './skills.ts';
 
@@ -16,6 +17,8 @@ export type GoalInput = { title: string; category: string; deadline: string };
 export type QuestInput = { title: string; minutes: string; reward: string; goalId: number | null };
 export type GoalProgress = { total: number; done: number; earned: number; percent: number };
 export type Deposit = { amount: number; title: string };
+export type HealthSimInput = Pick<HealthSim, 'steps' | 'runKm' | 'sleepHours'>;
+export type HealthSimResult = { health: HealthSimInput; deposits: (Deposit & { questId: number })[] };
 export type StoreSnapshot = {
   balance: number;
   catalog: readonly StoreItem[];
@@ -71,6 +74,12 @@ function wholeNumber(value: string, min: number, max: number, label: string): nu
     throw new LifeBankInputError(`${label}は${min}〜${max}の整数で入力してください。`);
   }
   return number;
+}
+
+async function readHealthSim(repo: Repositories, date: string): Promise<HealthSimInput> {
+  const saved = await repo.health.get();
+  if (saved?.simDate !== date) return { steps: 0, runKm: 0, sleepHours: 0 };
+  return { steps: saved.steps, runKm: saved.runKm, sleepHours: saved.sleepHours };
 }
 
 function validDeadline(value: string): boolean {
@@ -129,8 +138,7 @@ async function deriveTwoMinute(repo: Repositories, quest: Quest, now: Date): Pro
   return derived;
 }
 
-async function depositQuest(repo: Repositories, quest: Quest | null, now: Date): Promise<Deposit | null> {
-  if (!isOpenQuest(quest)) return null;
+async function depositQuest(repo: Repositories, quest: Quest, now: Date): Promise<Deposit | null> {
   const goal = quest.goalId === null ? null : await repo.goals.find(quest.goalId);
   const createdAt = now.getTime();
   const deposited = await repo.transactions.append({
@@ -215,6 +223,7 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
         history: await repo.transactions.listRecent(),
         todayIncome: await repo.transactions.incomeBetween(start, end),
         completedToday: await repo.quests.countCompletedBetween(start, end),
+        health: await readHealthSim(repo, date),
       };
     }),
 
@@ -326,8 +335,46 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
       if (quest?.status === 'todo' || quest?.status === 'active') await repo.quests.setStatus(id, 'skipped');
     }),
 
-    completeQuest: (id: number) =>
-      transact(async (repo, now) => depositQuest(repo, await repo.quests.find(id), now)),
+    completeQuest: (id: number) => transact(async (repo, now) => {
+      const quest = await repo.quests.find(id);
+      return isOpenQuest(quest) ? depositQuest(repo, quest, now) : null;
+    }),
+
+    createHealthQuest: (targetKm: number) => transact(async (repo, now) => {
+      if (!Number.isFinite(targetKm) || targetKm < 0.1 || targetKm > 50) {
+        throw new LifeBankInputError('目標距離は0.1〜50kmで入力してください。');
+      }
+      const { lastInsertRowId } = await repo.quests.create({
+        title: `${targetKm}km走る`, detail: '', skill: '', kind: 'health', energy: 'any', goalId: null,
+        minutes: Math.max(5, Math.round(targetKm * 10)), reward: Math.round(targetKm * 500), targetKm,
+        questDate: localDate(now), createdAt: now.getTime(),
+      });
+      return lastInsertRowId;
+    }),
+
+    getHealthSim: () => transact((repo, now) => readHealthSim(repo, localDate(now))),
+
+    simulateHealth: (input: HealthSimInput) => transact(async (repo, now): Promise<HealthSimResult> => {
+      const { steps, runKm, sleepHours } = input;
+      if (!Number.isInteger(steps) || steps < 0 || steps > 200_000) {
+        throw new LifeBankInputError('歩数は0〜200,000の整数で入力してください。');
+      }
+      if (!Number.isFinite(runKm) || runKm < 0 || runKm > 200) {
+        throw new LifeBankInputError('走行距離は0〜200kmで入力してください。');
+      }
+      if (!Number.isFinite(sleepHours) || sleepHours < 0 || sleepHours > 24) {
+        throw new LifeBankInputError('睡眠時間は0〜24時間で入力してください。');
+      }
+      const date = localDate(now);
+      const health = { steps, runKm, sleepHours };
+      await repo.health.save({ ...health, simDate: date, updatedAt: now.getTime() });
+      const deposits: HealthSimResult['deposits'] = [];
+      for (const quest of reachedHealthQuests(await repo.quests.listForDate(date), runKm)) {
+        const deposit = await depositQuest(repo, quest, now);
+        if (deposit) deposits.push({ ...deposit, questId: quest.id });
+      }
+      return { health, deposits };
+    }),
 
     startTwoMinute: (questId: number) => transact(async (repo, now) => {
       const quest = await repo.quests.find(questId);
@@ -368,7 +415,7 @@ export function createLifeBankService(database: Database, clock: DateProvider = 
         if (!isOpenQuest(quest)) return null;
         if (completion === 'full') return depositQuest(repo, quest, now);
         const derived = await deriveTwoMinute(repo, quest, now);
-        return depositQuest(repo, derived, now);
+        return isOpenQuest(derived) ? depositQuest(repo, derived, now) : null;
       });
       timer = null;
       return deposit;

@@ -12,6 +12,8 @@ const icons = {
   store: { ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' },
   stocks: { ios: 'chart.line.uptrend.xyaxis', android: 'show_chart', web: 'show_chart' },
   settings: { ios: 'gearshape', android: 'settings', web: 'settings' },
+  account: { ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' },
+  menu: { ios: 'line.3.horizontal', android: 'menu', web: 'menu' },
   eye: { ios: 'eye', android: 'visibility', web: 'visibility' },
   eyeOff: { ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' },
   arrow: { ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' },

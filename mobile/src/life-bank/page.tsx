@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import type { ComponentRef, PropsWithChildren, Ref } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState, type ComponentRef, type PropsWithChildren, type Ref } from 'react';
 import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,6 +8,55 @@ import { Action, IconButton, Press, Pulse, Toast, type ToastMessage } from './in
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 import { layout } from '@/theme/tokens';
+
+const menuItems = [
+  { label: '株', path: '/stocks', icon: 'stocks' },
+  { label: '設定', path: '/more', icon: 'settings' },
+  { label: 'アカウント', path: '/auth-test', icon: 'account' },
+] as const;
+
+function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: boolean; reload: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  useFocusEffect(useCallback(() => () => setExpanded(false), []));
+
+  return (
+    <>
+      <View style={styles.header}>
+        <View style={styles.brand}>
+          <View style={styles.brandIcon}><Icon name="bank" size={20} color={palette.goldSoft} /></View>
+          <Text style={styles.brandText}>LIFE BANK</Text>
+        </View>
+        <View style={styles.headerActions}>
+          {demo ? (
+            <Press onPress={() => { setExpanded(false); router.navigate('/more'); }}
+              accessibilityLabel="サンプル表示の設定" style={styles.demoBadge}>
+              <View style={styles.badgeDot} />
+              <Text style={styles.badgeLabel}>サンプル表示</Text>
+            </Press>
+          ) : (
+            <IconButton icon="refresh" bordered label="読み込み直す" onPress={reload} disabled={refreshing} busy={refreshing} />
+          )}
+          <Press accessibilityLabel="メニュー" accessibilityState={{ expanded }}
+            onPress={() => setExpanded(open => !open)} style={styles.menuToggle}>
+            <Icon name={expanded ? 'close' : 'menu'} size={21} color={palette.goldInk} />
+          </Press>
+        </View>
+      </View>
+      {expanded && <View style={styles.menuPanel}>
+        {menuItems.map(item => (
+          <Press key={item.path} accessibilityLabel={item.label} style={styles.menuItem} onPress={() => {
+            setExpanded(false);
+            router.navigate(item.path);
+          }}>
+            <Icon name={item.icon} size={20} color={palette.goldInk} />
+            <Text style={[typography.strong, styles.menuLabel]}>{item.label}</Text>
+            <Icon name="chevron" size={15} color={palette.muted} />
+          </Press>
+        ))}
+      </View>}
+    </>
+  );
+}
 
 export function Page({ title, description, children, showWithoutData = false, notice, scrollRef }: PropsWithChildren<{
   title: string; description?: string; showWithoutData?: boolean;
@@ -20,20 +69,7 @@ export function Page({ title, description, children, showWithoutData = false, no
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView style={styles.frame} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={styles.header}>
-          <View style={styles.brand}>
-            <View style={styles.brandIcon}><Icon name="bank" size={20} color={palette.goldSoft} /></View>
-            <Text style={styles.brandText}>LIFE BANK</Text>
-          </View>
-          {demo ? (
-            <Press onPress={() => router.navigate('/more')} accessibilityLabel="サンプル表示の設定" style={styles.demoBadge}>
-              <View style={styles.badgeDot} />
-              <Text style={styles.badgeLabel}>サンプル表示</Text>
-            </Press>
-          ) : (
-            <IconButton icon="refresh" bordered label="読み込み直す" onPress={reload} disabled={refreshing} busy={refreshing} />
-          )}
-        </View>
+        <PageHeader demo={demo} refreshing={refreshing} reload={reload} />
         <ScrollView
           ref={scrollRef}
           style={styles.scroll}
@@ -114,6 +150,13 @@ const styles = StyleSheet.create({
   brand: { flexDirection: 'row', alignItems: 'center', gap: gap(2), flexShrink: 1 },
   brandIcon: { width: 34, height: 34, borderRadius: corner.control, backgroundColor: palette.solid, alignItems: 'center', justifyContent: 'center' },
   brandText: { color: palette.ink, fontSize: 15, fontWeight: '700', letterSpacing: 2.2, flexShrink: 1 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: gap(1) },
+  menuToggle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center',
+    borderColor: palette.line, borderWidth: 1 },
+  menuPanel: { alignSelf: 'flex-end', minWidth: 180, maxWidth: '90%', marginRight: gap(5), marginTop: gap(2),
+    padding: gap(1), borderRadius: corner.control, borderColor: palette.line, borderWidth: 1, backgroundColor: palette.surface },
+  menuItem: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: gap(2), padding: gap(2) },
+  menuLabel: { flex: 1 },
   demoBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: gap(2) },
   badgeDot: { backgroundColor: palette.gold, width: 6, height: 6, borderRadius: 3 },
   badgeLabel: { ...typography.small, color: palette.goldInk, fontWeight: '600' },

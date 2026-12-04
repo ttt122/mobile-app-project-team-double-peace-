@@ -12,6 +12,8 @@ import {
 import Constants from 'expo-constants';
 import type { User } from '@supabase/supabase-js';
 
+import { Page } from '@/life-bank/page';
+
 import {
   signInWithGoogle,
   signOut,
@@ -60,53 +62,42 @@ export default function AuthTestScreen() {
   }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>
-        ドパ覚醒
-      </Text>
-
-      <Text style={styles.subtitle}>
-        人生の努力を、可視化
-      </Text>
-
-      {!supported ? (
-        <Text>
-          GoogleログインにはDevelopment Buildが必要です。
-        </Text>
-      ) : user ? (
-        <>
-          <Text>ログイン成功</Text>
-
-          <Text>{user.email}</Text>
-
+    <Page title="アカウント" showWithoutData>
+      <View style={styles.container}>
+        <Text style={styles.title}>ドパ覚醒</Text>
+        <Text style={styles.subtitle}>人生の努力を、可視化</Text>
+        {!supported ? (
+          <Text>GoogleログインにはDevelopment Buildが必要です。</Text>
+        ) : user ? (
+          <>
+            <Text>ログイン成功</Text>
+            <Text>{user.email}</Text>
+            <TouchableOpacity
+              style={styles.button}
+              onPress={handleLogout}
+              disabled={loading}
+            >
+              <Text>ログアウト</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
           <TouchableOpacity
             style={styles.button}
-            onPress={handleLogout}
+            onPress={handleLogin}
             disabled={loading}
           >
-            <Text>ログアウト</Text>
+            <Text style={styles.buttonText}>
+              {loading ? 'ログイン中...' : 'Googleでログイン'}
+            </Text>
           </TouchableOpacity>
-        </>
-      ) : (
-        <TouchableOpacity
-          style={styles.button}
-          onPress={handleLogin}
-          disabled={loading}
-        >
-          <Text style={styles.buttonText}>
-            {loading
-              ? 'ログイン中...'
-              : 'Googleでログイン'}
-          </Text>
-        </TouchableOpacity>
-      )}
-    </View>
+        )}
+      </View>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,

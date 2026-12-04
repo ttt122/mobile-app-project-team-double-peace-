@@ -136,6 +136,13 @@ export function createRepositories(db: QueryConnection) {
                 sim_date AS simDate, updated_at AS updatedAt
          FROM health_sim WHERE id = 1`,
       ),
+      save: ({ steps, runKm, sleepHours, simDate, updatedAt }: Omit<HealthSim, 'id'>) => db.runAsync(
+        `INSERT INTO health_sim (id, steps, run_km, sleep_hours, sim_date, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET steps = excluded.steps, run_km = excluded.run_km,
+           sleep_hours = excluded.sleep_hours, sim_date = excluded.sim_date, updated_at = excluded.updated_at`,
+        steps, runKm, sleepHours, simDate, updatedAt,
+      ),
     },
   };
 }

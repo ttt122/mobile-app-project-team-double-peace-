@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { BankAnalytics } from '@/life-bank/bank-summary';
 import { Press, SearchField } from '@/life-bank/interactions';
 import { Metric, TransactionDetails, TransactionList } from '@/life-bank/ledger';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
@@ -14,7 +15,7 @@ const filters = [
 ] as const;
 
 export default function BankScreen() {
-  const { overview } = useLifeBank();
+  const { overview, demo } = useLifeBank();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<(typeof filters)[number]['key']>('all');
   const [selectedId, setSelectedId] = useState<number>();
@@ -48,6 +49,7 @@ export default function BankScreen() {
               <Empty title={transactions.length > 0 ? '条件に合う明細はありません' : '入出金の記録はまだありません'}
                 icon="history" description={transactions.length > 0 ? '検索語や絞り込み条件を変えてください。' : undefined} />}
           </View>
+          {!demo && <BankAnalytics />}
         </>}
       </Page>
       {selected && <TransactionDetails transaction={selected} onClose={() => setSelectedId(undefined)} />}

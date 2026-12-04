@@ -5,10 +5,11 @@ import { Alert, Keyboard, ScrollView, View } from 'react-native';
 import type { Breakdown, Goal, GoalCategory } from '@/data/models';
 import { useLifeBank } from '@/features/life-bank/state';
 import { Action, Card, Copy, Field, SectionTitle, styles } from '@/features/life-bank/ui';
-import { Toggle } from '@/life-bank/interactions';
+import { Toggle, type ToastMessage } from '@/life-bank/interactions';
 import { formatYen } from '@/life-bank/overview';
 import { Page } from '@/life-bank/page';
 import { useLifeBank as useInterface } from '@/life-bank/session';
+import { getAuthState } from '@/services/auth';
 import type { LifeBankState } from '@/services/life-bank';
 import { goalCategories } from '@/services/plans';
 
@@ -62,7 +63,7 @@ function GoalPlan({ goal }: { goal: Goal }) {
 
 export default function MoreScreen() {
   const { state: local, run, busy } = useLifeBank();
-  const { demo, setDemo, canUseLocalData, balanceVisible, setBalanceVisible, haptics, setHaptics, reducedMotion } = useInterface();
+  const { demo, setDemo, canUseLocalData, balanceVisible, setBalanceVisible, haptics, setHaptics, reducedMotion, resetScreenState } = useInterface();
   const state = demo ? null : local;
   const router = useRouter();
   const { goalId } = useLocalSearchParams<{ goalId?: string }>();
@@ -70,6 +71,7 @@ export default function MoreScreen() {
   const [category, setCategory] = useState<GoalCategory>('技術・キャリア');
   const [deadline, setDeadline] = useState('');
   const [showProfile, setShowProfile] = useState(false);
+  const [notice, setNotice] = useState<ToastMessage | null>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const displayedPlan = state?.goals.find(({ id }) => id === Number(goalId));
@@ -81,38 +83,65 @@ export default function MoreScreen() {
   function confirmDelete(goal: Goal) {
     Alert.alert('目標を削除しますか？', goal.title, [
       { text: 'キャンセル', style: 'cancel' },
-      { text: '続ける', onPress: () => Alert.alert('本当に削除しますか？', '紐づくクエストが削除されます。入出金明細は残ります。', [
+      { text: '続ける', onPress: () => Alert.alert('本当に削除しますか？', '紐づくミッションが削除されます。入出金明細は残ります。', [
         { text: 'キャンセル', style: 'cancel' },
         { text: '削除する', style: 'destructive', onPress: () => { void run((api) => api.removeGoal(goal.id)); } },
       ]) },
     ]);
   }
 
+  async function resetData(account: string | null) {
+    let completed = false;
+    await run(async api => {
+      if (account !== (getAuthState().user?.id ?? null)) return;
+      await api.resetDemo();
+      completed = true;
+    });
+    if (!completed || account !== (getAuthState().user?.id ?? null)) return;
+    resetScreenState();
+    Alert.alert('端末内データを消去しました');
+  }
+
+  function confirmReset() {
+    const account = getAuthState().user?.id ?? null;
+    Alert.alert('端末内データをリセットしますか？', '現在の利用者の目標・ミッション・入出金履歴などを消去します。', [
+      { text: 'キャンセル', style: 'cancel' },
+      { text: '続ける', onPress: () => Alert.alert('データを消去しますか？', '消去したデータは復元できません。', [
+        { text: 'キャンセル', style: 'cancel' },
+        { text: '消去する', style: 'destructive', onPress: () => {
+          if (account === (getAuthState().user?.id ?? null)) void resetData(account);
+        } },
+      ], { cancelable: true }) },
+    ], { cancelable: true });
+  }
+
   return (
-    <Page title="設定" scrollRef={scroll} showWithoutData>
+    <Page title="設定" scrollRef={scroll} showWithoutData notice={{ message: notice, onDismiss: () => setNotice(null) }}>
       <Card>
-  <SectionTitle>アカウント</SectionTitle>
-  <Copy variant="sm" muted>
-    Googleアカウントでログインできます。
-  </Copy>
-  <Action
-    label="Googleログインのテスト"
-    tone="outline"
-    onPress={() => router.push('/auth-test')}
-  />
-</Card>
+        <SectionTitle>アカウント</SectionTitle>
+        <Action label="アカウントを管理" tone="outline" onPress={() => router.push('/auth-test')} />
+      </Card>
       <Card>
         <SectionTitle>表示と操作</SectionTitle>
         <Toggle value={balanceVisible} label="残高を表示" description="通帳と明細の金額表示を切り替えます。" onChange={setBalanceVisible} />
-        {canUseLocalData && <Toggle value={haptics} label="触覚フィードバック" description="対応端末でクエストの達成時に振動します。" onChange={setHaptics} />}
+        {canUseLocalData && <Toggle value={haptics} label="触覚フィードバック" description="対応端末でミッションの達成時に振動します。" onChange={setHaptics} />}
       </Card>
       <Card>
         <SectionTitle>表示中のデータ</SectionTitle>
         {canUseLocalData ? <Toggle value={demo} label="サンプル表示" onChange={setDemo}
           description="操作を試せます。サンプル内の操作は端末内データに反映されません。" />
-          : <Copy variant="sm" muted>ブラウザーではサンプルの通帳とクエストを表示しています。</Copy>}
+          : <Copy variant="sm" muted>ブラウザーではサンプルの通帳とミッションを表示しています。</Copy>}
       </Card>
       {!demo && state && <>
+        <Card>
+          <SectionTitle>端末内データ</SectionTitle>
+          <Action label="サンプルデータを保存" tone="outline" disabled={busy || state.goals.length > 0}
+            onPress={() => { void run(api => api.seedDemo(), ({ created }) => {
+              setNotice({ label: created ? 'サンプルデータを保存しました' : '目標が登録されているため保存できませんでした' });
+            }); }} />
+          {state.goals.length > 0 && <Copy variant="sm" muted>目標が未登録のときにサンプルを保存できます。</Copy>}
+          <Action label="現在のデータをリセット" tone="outline" disabled={busy} onPress={confirmReset} />
+        </Card>
         {displayedPlan && (
           <>
             <GoalPlan goal={displayedPlan} />

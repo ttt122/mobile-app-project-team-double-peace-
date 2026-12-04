@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Goal } from '@/data/models';
@@ -8,6 +8,9 @@ import { Action, BottomSheet, Press, Ring } from '@/life-bank/interactions';
 import { Empty, Page } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
+import { useServiceQuery } from '@/life-bank/use-service-query';
+import type { LifeBankService } from '@/services/life-bank';
+import type { SkillStatus } from '@/services/skills';
 
 const status: Record<Goal['status'], string> = { active: '進行中', done: '達成済み', archived: 'アーカイブ済み' };
 
@@ -16,7 +19,7 @@ export default function GoalsScreen() {
   const [selectedId, setSelectedId] = useState<number>();
   const goals = overview?.goals ?? [];
   const selected = goals.find(goal => goal.id === selectedId);
-  const levels = selected ? readLevels(selected.breakdown) : [];
+
 
   return (
     <>
@@ -28,16 +31,47 @@ export default function GoalsScreen() {
               <View style={styles.copy}>
                 <Text style={typography.small}>{goal.category} ・ {status[goal.status]}</Text>
                 <Text style={typography.section}>{goal.title}</Text>
-                <Text style={typography.small}>{goal.progress.total > 0 ? 'クエストの達成状況' : 'クエストはありません'}</Text>
+                <Text style={typography.small}>{goal.progress.total > 0 ? 'ミッションの達成状況' : 'ミッションはありません'}</Text>
               </View>
               {goal.progress.total > 0 && <Ring total={goal.progress.total} count={goal.progress.done} />}
               <Icon name="chevron" size={16} color={palette.goldInk} />
             </Press>
         ))}
       </Page>
-      {selected && <BottomSheet title={selected.title} onClose={() => setSelectedId(undefined)}>
+      {selected && <GoalDetails key={selected.id} goal={selected} demo={demo} onClose={() => setSelectedId(undefined)} />}
+    </>
+  );
+}
+
+const skillStatus: Record<SkillStatus, string> = { mastered: '習得済み', 'in-progress': '進行中', next: '次に取り組む', locked: '前提スキルあり' };
+
+function GoalDetails({ goal, demo, onClose }: { goal: Goal; demo: boolean; onClose: () => void }) {
+  const load = useCallback((api: LifeBankService) => api.getGoalSkills(goal.id), [goal.id]);
+  const result = useServiceQuery(load, !demo);
+  const plan = result.status === 'ready' ? result.value : null;
+  const levels = demo ? readLevels(goal.breakdown) : plan?.breakdown?.levels ?? [];
+
+  return (
+    <BottomSheet title={goal.title} onClose={onClose}>
         <ScrollView bounces={false} style={styles.sheetScroll} contentContainerStyle={styles.timeline}>
-          <Text style={typography.muted}>{selected.deadline ? `期限 ${selected.deadline} ・ ` : ''}{status[selected.status]}</Text>
+          <Text style={typography.muted}>{goal.deadline ? `期限 ${goal.deadline} ・ ` : ''}{status[goal.status]}</Text>
+          {!demo && (result.status === 'loading' ?
+            <Text style={typography.muted}>計画を読み込んでいます…</Text>
+            : result.status === 'error' ?
+              <Action label="計画を再読み込み" onPress={result.retry} />
+              : !plan ? <Text style={typography.muted}>目標を取得できませんでした。</Text> : null)}
+          {plan?.breakdown?.abilityNote && <Text style={typography.muted}>現在の能力　{plan.breakdown.abilityNote}</Text>}
+          {!!plan?.skills.length && <>
+            <Text style={typography.section}>スキルの進捗</Text>
+            {plan.skills.map(skill => <View key={skill.name} style={styles.level}>
+              <View style={styles.copy}>
+                <Text style={typography.strong}>{skill.name}</Text>
+                <Text style={typography.small}>{skillStatus[skill.status]} ・ {skill.done}/{skill.total} 達成</Text>
+                {skill.requires && <Text style={typography.small}>前提：{skill.requires}</Text>}
+              </View>
+            </View>)}
+            <Text style={typography.section}>目標の計画</Text>
+          </>}
           {levels.length ? levels.map((level, index) => (
             <View key={index} style={styles.level}>
               <Text style={styles.levelNumber}>{String(index + 1).padStart(2, '0')}</Text>
@@ -46,10 +80,9 @@ export default function GoalsScreen() {
                 <Text style={typography.muted}>{level.text}</Text>
               </View>
             </View>
-          )) : <Text style={typography.muted}>この目標のステップはありません。</Text>}
+          )) : (demo || plan) && <Text style={typography.muted}>この目標のステップはありません。</Text>}
         </ScrollView>
-      </BottomSheet>}
-    </>
+    </BottomSheet>
   );
 }
 

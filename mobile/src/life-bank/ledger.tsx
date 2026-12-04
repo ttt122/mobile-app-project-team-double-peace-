@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { WalletTransaction } from '@/data/models';
 import { componentSizes } from '@/theme/tokens';
-import { TimerShortcut } from './focus-timer';
+import { MissionTimerShortcut } from './mission-timer';
 import { Icon } from './icons';
 import { BottomSheet, Count, IconButton, Press } from './interactions';
 import { amountNumber, formatYen, transactionDate, yenUnit, type Overview } from './overview';
@@ -46,7 +46,7 @@ export function Passbook({ overview }: { overview: Overview }) {
           <Text style={styles.detailsLabel}>入出金明細</Text>
         </Press>
         <View style={styles.metricsDivider} />
-        <TimerShortcut />
+        <MissionTimerShortcut />
       </View>
     </View>
   );

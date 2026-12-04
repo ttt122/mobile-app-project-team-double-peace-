@@ -32,7 +32,7 @@ export function FocusTimerProvider({ children }: PropsWithChildren) {
   return (
     <TimerContext.Provider value={{ open: () => setVisible(true), summary }}>
       {children}
-      {visible && <BottomSheet title="集中タイマー" onClose={() => setVisible(false)}>
+      {visible && <BottomSheet title="練習用タイマー" onClose={() => setVisible(false)}>
         <ScrollView bounces={false} style={styles.scroll} contentContainerStyle={styles.sheet}>
           <View style={styles.display}>
             <Text accessibilityLiveRegion="polite" style={styles.status}>{statusText[timer.phase]}</Text>
@@ -63,10 +63,10 @@ export function TimerShortcut() {
   const timer = useContext(TimerContext);
   if (!timer) throw new Error('FocusTimerProvider is missing');
   return (
-    <Press onPress={timer.open} style={styles.shortcut} accessibilityLabel={`集中タイマー ${timer.summary}`.trim()}>
+    <Press onPress={timer.open} style={styles.shortcut} accessibilityLabel={`練習用タイマー ${timer.summary}`.trim()}>
       <Icon name="clock" size={18} color={palette.goldInk} />
       <View style={styles.shortcutCopy}>
-        <Text style={styles.shortcutText}>集中タイマー</Text>
+        <Text style={styles.shortcutText}>練習用タイマー</Text>
         {!!timer.summary && <Text style={[typography.small, typography.number]}>{timer.summary}</Text>}
       </View>
     </Press>

@@ -1,10 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { Fragment, createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AccessibilityInfo, PermissionsAndroid, Platform, Vibration } from 'react-native';
 
-import type { StoreItem } from '@/constants/store-items';
-import type { Purchase } from '@/data/models';
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
-import { buyDemoItem, completeDemoQuest, makeDemo, type Overview } from './overview';
+import { completeDemoQuest, makeDemo, type Overview } from './overview';
 
 type Session = {
   demo: boolean;
@@ -19,9 +17,9 @@ type Session = {
   haptics: boolean;
   setHaptics: (value: boolean) => void;
   reducedMotion: boolean;
+  notifyCompletion: () => void;
+  resetScreenState: () => void;
   complete: (id: number, onSuccess: (amount: number) => void) => Promise<void>;
-  samplePurchases: Purchase[];
-  purchaseSample: (item: StoreItem) => boolean;
 };
 
 const SessionContext = createContext<Session | null>(null);
@@ -63,6 +61,7 @@ export function LifeBankSession({ children }: PropsWithChildren) {
   const [sample, setSample] = useState(makeDemo);
   const sampleRef = useRef(sample);
   const [refreshing, setRefreshing] = useState(false);
+  const [screenRevision, setScreenRevision] = useState(0);
   const [balanceVisible, setBalanceVisible] = useState(true);
   const [haptics, setHaptics] = useState(true);
   const reducedMotion = useReducedMotion();
@@ -86,9 +85,13 @@ export function LifeBankSession({ children }: PropsWithChildren) {
     }
   }
 
+  function notifyCompletion() {
+    if (haptics) confirmHaptically();
+  }
+
   async function complete(id: number, onSuccess: (amount: number) => void) {
     function showConfirmation(amount: number) {
-      if (haptics) confirmHaptically();
+      notifyCompletion();
       onSuccess(amount);
     }
 
@@ -106,22 +109,12 @@ export function LifeBankSession({ children }: PropsWithChildren) {
     showConfirmation(next.transactions[0].amount);
   }
 
-  function purchaseSample(item: StoreItem) {
-    if (!demo) return false;
-    const next = buyDemoItem(sampleRef.current, item);
-    if (next === sampleRef.current) return false;
-    sampleRef.current = next;
-    setSample(next);
-    return true;
-  }
-
   return (
     <SessionContext.Provider value={{
       demo, canUseLocalData, overview, error: demo ? null : source.error, refreshing, refresh, setDemo,
-      balanceVisible, setBalanceVisible, haptics, setHaptics, reducedMotion, complete,
-      samplePurchases: sample.purchases, purchaseSample,
+      balanceVisible, setBalanceVisible, haptics, setHaptics, reducedMotion, notifyCompletion, complete, resetScreenState: () => setScreenRevision(value => value + 1),
     }}>
-      {children}
+      <Fragment key={screenRevision}>{children}</Fragment>
     </SessionContext.Provider>
   );
 }

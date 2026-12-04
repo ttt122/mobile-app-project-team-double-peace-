@@ -10,10 +10,9 @@ import { layout } from '@/theme/tokens';
 
 const tabs = [
   { name: 'index', label: '口座', icon: 'book' },
-  { name: 'quests', label: 'クエスト', icon: 'quests' },
+  { name: 'quests', label: 'ミッション', icon: 'quests' },
   { name: 'bank', label: '明細', icon: 'history' },
   { name: 'skills', label: '目標', icon: 'skills' },
-  { name: 'store', label: 'ストア', icon: 'store' },
 ] as const satisfies readonly { name: string; label: string; icon: IconName }[];
 
 export function LifeBankNavigation() {
@@ -56,7 +55,6 @@ export function LifeBankNavigation() {
         </View>
       )}>
       {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />)}
-      <Tabs.Screen name="stocks" options={{ title: '株' }} />
       <Tabs.Screen name="more" options={{ title: '設定' }} />
       <Tabs.Screen name="auth-test" options={{ title: 'アカウント' }} />
       <Tabs.Screen name="explore" options={{ href: null }} />

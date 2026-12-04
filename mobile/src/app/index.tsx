@@ -6,12 +6,14 @@ import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 
 import { Action, Ring } from '@/life-bank/interactions';
 import { Passbook, TransactionDetails, TransactionList } from '@/life-bank/ledger';
-import { shortDate } from '@/life-bank/overview';
+import { useMissionTimer } from '@/life-bank/mission-timer';
+import { formatYen, shortDate } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestList } from '@/life-bank/quests';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
-import { nextAction } from '@/services/plans';
+import { useServiceQuery } from '@/life-bank/use-service-query';
+import type { LifeBankService } from '@/services/life-bank';
 
 export default function HomeScreen() {
   const { overview, setDemo, demo } = useLifeBank();
@@ -22,22 +24,22 @@ export default function HomeScreen() {
   const quests = overview?.quests ?? [];
   const active = quests.filter(quest => quest.status !== 'skipped');
   const completed = active.filter(quest => quest.status === 'done').length;
-  const next = nextAction(quests);
-  const preview = next ? [next, ...active.filter(quest => quest.id !== next.id)].slice(0, 2) : active.slice(0, 2);
+  const preview = active.slice(0, 2);
 
   return (
     <Page title="口座照会" description={date ? shortDate.format(date) : undefined}>
       {overview && <>
         <Passbook overview={overview} />
         <Text style={styles.caption}>表示金額はアプリ内の架空資産です。換金できません。</Text>
+        {!demo && <FirstStepCard />}
         <View style={styles.section}>
           <SectionHeader title="最近の入出金" />
           {overview.transactions.length > 0
             ? <TransactionList transactions={overview.transactions.slice(0, 3)} onSelect={item => setSelectedId(item.id)} />
-            : <Text style={typography.muted}>クエストを達成すると、ここに入金が記録されます。</Text>}
+            : <Text style={typography.muted}>ミッションを達成すると、ここに入金が記録されます。</Text>}
         </View>
         <View style={styles.section}>
-          <SectionHeader title="今日のクエスト" action={active.length ? 'すべて見る' : undefined}
+          <SectionHeader title="今日のミッション" action={active.length ? 'すべて見る' : undefined}
             onPress={() => router.navigate('/quests')} />
           {active.length ? <View style={styles.questPanel}>
             <View style={styles.progress}>
@@ -50,7 +52,7 @@ export default function HomeScreen() {
             <QuestList embedded quests={preview} onSelect={quest => router.navigate({
               pathname: '/quests', params: { quest: String(quest.id) },
             })} />
-          </View> : <Empty icon="quests" title="今日のクエストはありません" description="登録されたクエストがここに表示されます。">
+          </View> : <Empty icon="quests" title="今日のミッションはありません" description="登録されたミッションがここに表示されます。">
             {!demo && <>
               <Action label="目標を作成する" kind="primary" onPress={() => router.navigate('/more')} icon="arrow" />
               <Action label="サンプルを見る" kind="text" onPress={() => setDemo(true)} />
@@ -58,7 +60,7 @@ export default function HomeScreen() {
           </Empty>}
         </View>
         {!demo && overview.goals.some(goal => goal.status === 'active') &&
-          <Action label="タスクを追加" disabled={busy} onPress={() => { void run(api => api.addTasks()); }} />}
+          <Action label="ミッションを追加" disabled={busy} onPress={() => { void run(api => api.addTasks()); }} />}
         {overview.goals.length > 0 && <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />}
         {selected && <TransactionDetails transaction={selected} onClose={() => setSelectedId(undefined)} />}
       </>}
@@ -66,7 +68,51 @@ export default function HomeScreen() {
   );
 }
 
+const loadFirstStep = (api: LifeBankService) => api.getFirstStep();
+
+function FirstStepCard() {
+  const { run, busy } = useLifeBankProvider();
+  const { start, open, pending } = useMissionTimer();
+  const result = useServiceQuery(loadFirstStep);
+  if (result.status === 'loading') return null;
+  const step = 'value' in result ? result.value : null;
+  if (!step) return <Action label="おすすめを再読み込み" onPress={result.retry} />;
+
+  function begin() {
+    if (!step) return;
+    if (step.kind === 'empty') {
+      if (step.action === 'add-missions') void run(api => api.addTasks());
+      else router.navigate('/more');
+      return;
+    }
+    switch (step.action) {
+      case 'resume-timer': open(); break;
+      case 'start-timer': start(step.mission); break;
+      case 'update-health': router.navigate({ pathname: '/quests', params: { health: '1', quest: '' } }); break;
+      case 'open-mission': router.navigate({ pathname: '/quests', params: { quest: String(step.mission.id), health: '' } }); break;
+    }
+  }
+
+  const label = step.kind === 'mission' ? step.action === 'resume-timer' ? 'タイマーに戻る' : '今すぐ始める'
+    : step.action === 'add-missions' ? 'ミッションを追加' : '目標を作成する';
+
+  return (
+    <View style={styles.first}>
+      <Text style={typography.section}>はじめの一歩</Text>
+      {step.kind === 'mission' && <>
+        <Text style={typography.strong}>{step.mission.title}</Text>
+        <Text style={typography.small}>
+          {step.mission.completionType === 'distance' ? '距離ミッション' : `${step.mission.minutes}分`} ・ {formatYen(step.mission.reward)}
+        </Text>
+      </>}
+      <Text style={typography.muted}>{step.reason}</Text>
+      <Action label={label} disabled={busy || pending} kind="primary" onPress={begin} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  first: { gap: gap(2), padding: gap(4), borderWidth: 1, borderColor: palette.goldLine, backgroundColor: palette.surface, borderRadius: corner.panel },
   section: { gap: gap(2) },
   questPanel: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line,
     borderRadius: corner.panel, overflow: 'hidden' },

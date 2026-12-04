@@ -2,9 +2,11 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
+import type { EnergyMode } from '@/data/models';
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Card, Field, Action as Choice, styles as form } from '@/features/life-bank/ui';
-import { TimerShortcut } from '@/life-bank/focus-timer';
+import { HealthPanel } from '@/life-bank/health-panel';
+import { MissionTimerShortcut, useMissionTimer } from '@/life-bank/mission-timer';
 import { Action, Ring, type ToastMessage } from '@/life-bank/interactions';
 import { formatYen, type Overview } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
@@ -12,27 +14,40 @@ import { QuestDetails, QuestList } from '@/life-bank/quests';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
 
+const energyModes: readonly { id: EnergyMode; label: string }[] = [
+  { id: 'low', label: '軽め' }, { id: 'normal', label: '標準' }, { id: 'high', label: 'しっかり' },
+  { id: 'focus', label: '集中' }, { id: 'rest', label: '休息' },
+];
+
 export default function QuestsScreen() {
   const { overview, demo } = useLifeBank();
-  const { busy, run } = useLifeBankProvider();
-  const { quest: questParam } = useLocalSearchParams<{ quest?: string }>();
+  const { state, busy, run } = useLifeBankProvider();
+  const timer = useMissionTimer();
+  const { quest: questParam, health: healthParam } = useLocalSearchParams<{ quest?: string; health?: string }>();
   const [selected, setSelected] = useState<number>();
   const [showForm, setShowForm] = useState(false);
+  const [showHealth, setShowHealth] = useState(false);
   const [message, setMessage] = useState<ToastMessage | null>(null);
   const quests = overview?.quests ?? [];
   const pending = quests.filter(quest => quest.status === 'todo' || quest.status === 'active');
   const completed = quests.filter(quest => quest.status === 'done');
   const skipped = quests.filter(quest => quest.status === 'skipped');
-  const current = quests.find(quest => quest.id === (selected ?? Number(questParam)));
+  const healthOpen = !demo && !!state && (showHealth || healthParam === '1');
+  const current = healthOpen ? undefined : quests.find(quest => quest.id === (selected ?? Number(questParam)));
 
   function closeDetails() {
     if (questParam) router.setParams({ quest: '' });
     setSelected(undefined);
   }
 
+  function closeHealth() {
+    if (healthParam) router.setParams({ health: '' });
+    setShowHealth(false);
+  }
+
   return (
     <>
-      <Page title="クエスト" notice={{ message: current ? null : message, onDismiss: () => setMessage(null) }}>
+      <Page title="ミッション" notice={{ message: current || healthOpen ? null : message, onDismiss: () => setMessage(null) }}>
         <View style={styles.summary}>
           <View style={styles.copy}>
             <Text style={typography.section}>今日の進捗</Text>
@@ -40,10 +55,20 @@ export default function QuestsScreen() {
           </View>
           <Ring total={pending.length + completed.length} count={completed.length} size={68} />
         </View>
-        <View style={styles.timer}><TimerShortcut /></View>
-        {quests.length === 0 && <Empty title="今日のクエストはありません" icon="quests" />}
+        <View style={styles.timer}><MissionTimerShortcut /></View>
+        {!demo && state && <Action label="疑似ヘルスケア" onPress={() => { closeDetails(); setShowHealth(true); }} />}
+        {!demo && state && <View style={styles.section}>
+          <SectionHeader title="エネルギーモード" />
+          <Text style={typography.small}>次に追加するミッションに反映します。</Text>
+          <View style={form.row}>
+            {energyModes.map(mode => <Choice key={mode.id} label={mode.label} compact disabled={busy}
+              selected={state.energyMode === mode.id} tone={state.energyMode === mode.id ? 'soft' : 'outline'}
+              onPress={() => { void run(api => api.setEnergyMode(mode.id)); }} />)}
+          </View>
+        </View>}
+        {quests.length === 0 && <Empty title="今日のミッションはありません" icon="quests" />}
         {pending.length > 0 && <View style={styles.section}>
-          <SectionHeader title="取り組むクエスト" />
+          <SectionHeader title="取り組むミッション" />
           <QuestList quests={pending} onSelect={quest => setSelected(quest.id)} />
         </View>}
         {completed.length > 0 && <View style={styles.section}>
@@ -55,13 +80,16 @@ export default function QuestsScreen() {
           <QuestList quests={skipped} onSelect={quest => setSelected(quest.id)} />
         </View>}
         {!demo && overview && <View style={styles.section}>
-          <Action label="タスクを追加" kind="primary" disabled={busy || !overview.goals.some(goal => goal.status === 'active')}
+          <Action label="ミッションを追加" kind="primary" disabled={busy || !overview.goals.some(goal => goal.status === 'active')}
             onPress={() => { void run(api => api.addTasks()); }} />
-          <Action label={showForm ? 'カスタムタスクを閉じる' : 'カスタムタスクを追加'} onPress={() => setShowForm(!showForm)} />
+          <Action label={showForm ? 'カスタムミッションを閉じる' : 'カスタムミッションを追加'} onPress={() => setShowForm(!showForm)} />
           {showForm && <CustomQuestForm goals={overview.goals} onSuccess={() => setShowForm(false)} />}
         </View>}
       </Page>
-      {current && <QuestDetails key={`${demo}-${current.id}`} quest={current} onClose={closeDetails} onAwarded={amount => {
+      {healthOpen && state && <HealthPanel key={state.date} health={state.health} onClose={closeHealth} />}
+      {current && <QuestDetails key={`${demo}-${current.id}`} quest={current} onClose={closeDetails}
+        onTimer={twoMinute => { if (!timer.pending) { closeDetails(); timer.start(current, twoMinute); } }}
+        onHealth={() => { closeDetails(); setShowHealth(true); }} onAwarded={amount => {
         setMessage({
           label: `+${formatYen(amount)}を獲得`,
           detail: demo ? 'サンプル通帳に反映しました。' : '通帳に反映しました。',
@@ -80,7 +108,7 @@ function CustomQuestForm({ goals, onSuccess }: { goals: Overview['goals']; onSuc
 
   return (
     <Card>
-      <Field label="タスク名" value={title} onChangeText={setTitle} />
+      <Field label="ミッション名" value={title} onChangeText={setTitle} />
       <Field label="所要時間（分）" value={minutes} onChangeText={setMinutes} keyboardType="number-pad" />
       <Field label="報酬額（円）" value={reward} onChangeText={setReward} keyboardType="number-pad" />
       <Text style={typography.strong}>目標</Text>

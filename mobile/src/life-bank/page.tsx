@@ -10,7 +10,6 @@ import { corner, gap, palette, typography } from './theme';
 import { layout } from '@/theme/tokens';
 
 const menuItems = [
-  { label: '株', path: '/stocks', icon: 'stocks' },
   { label: '設定', path: '/more', icon: 'settings' },
   { label: 'アカウント', path: '/auth-test', icon: 'account' },
 ] as const;

@@ -7,6 +7,7 @@ import type { Quest } from '@/data/models';
 import { Icon } from './icons';
 import { Action, BottomSheet, Press, Pulse, SuccessMark, SwipeConfirm } from './interactions';
 import { amountNumber, formatYen, yenUnit } from './overview';
+import { MissionTimerPanel, TimerProgressText, useMissionTimer } from './mission-timer';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 
@@ -17,19 +18,27 @@ const statusLabels: Record<Quest['status'], string> = {
 export function QuestList({ quests, onSelect, embedded = false }: {
   quests: Quest[]; onSelect: (quest: Quest) => void; embedded?: boolean;
 }) {
+  const timer = useMissionTimer();
+  const activeId = timer.activeMission?.completionType === 'instant' && timer.snapshot?.questId !== timer.originId
+    ? timer.snapshot?.questId : timer.originId ?? timer.snapshot?.questId;
   return (
     <View style={embedded ? undefined : styles.list}>
       {quests.map((quest, index) => {
         const done = quest.status === 'done';
+        const progress = !done && quest.completionType === 'duration' && quest.id === activeId
+          ? timer.snapshot : null;
         return (
           <Press key={quest.id} style={[styles.row, (embedded || index > 0) && styles.divider]} onPress={() => onSelect(quest)}
-            accessibilityLabel={`${quest.title}、${quest.minutes}分、${formatYen(quest.reward)}、${statusLabels[quest.status]}`}>
+            accessibilityLabel={`${quest.title}、${quest.minutes}分、${formatYen(quest.reward)}、${progress
+              ? `${progress.status === 'paused' ? '一時停止中' : progress.canComplete ? '達成できます' : '進行中'}、経過${progress.elapsedSeconds}秒、残り${progress.remainingSeconds}秒`
+              : statusLabels[quest.status]}`}>
             <View style={[styles.questIcon, done && styles.questDone]}>
               <Icon name={done ? 'check' : 'quests'} color={done ? palette.success : palette.goldInk} size={19} />
             </View>
             <View style={styles.copy}>
               <Text style={typography.strong}>{quest.title}</Text>
-              <Text style={typography.small}>{quest.completionType === 'distance' ? `${quest.targetKm} km` : `${quest.minutes}分`}{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>
+              {progress ? <TimerProgressText timer={progress} /> :
+                <Text style={typography.small}>{quest.completionType === 'distance' ? `${quest.targetKm} km` : `${quest.minutes}分`}{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>}
             </View>
             <Text style={[typography.number, styles.reward]}>+{amountNumber.format(quest.reward)}<Text style={styles.unit}>{yenUnit}</Text></Text>
             <Icon name="chevron" size={14} color={palette.goldInk} />
@@ -40,20 +49,23 @@ export function QuestList({ quests, onSelect, embedded = false }: {
   );
 }
 
-export function QuestDetails({ quest, onClose, onAwarded, onTimer, onHealth }: {
+export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
   quest: Quest; onClose: () => void; onAwarded: (amount: number) => void;
-  onTimer: (twoMinute?: boolean) => void;
   onHealth: () => void;
 }) {
   const { demo, complete } = useLifeBank();
   const { run, busy, error } = useLifeBankProvider();
+  const timer = useMissionTimer();
   const [confirmed, setConfirmed] = useState<number | null>(null);
   const [confirming, setConfirming] = useState(false);
   const confirmationInFlight = useRef(false);
   const open = quest.status === 'todo' || quest.status === 'active';
   const instant = quest.completionType === 'instant';
   const distance = quest.completionType === 'distance';
-  const canTryTwoMinutes = !demo && quest.kind !== 'start2' && !distance && quest.minutes > 2;
+  const duration = quest.completionType === 'duration' && !demo;
+  const canTryTwoMinutes = !demo && instant && quest.kind !== 'start2' && quest.minutes > 2;
+  const timingThisMission = duration && timer.snapshot &&
+    (timer.snapshot.questId === quest.id || timer.originId === quest.id);
 
   async function confirm() {
     if ((!instant && !demo) || busy || confirmationInFlight.current) return;
@@ -78,10 +90,10 @@ export function QuestDetails({ quest, onClose, onAwarded, onTimer, onHealth }: {
           <Text style={typography.small}>{quest.completionType === 'distance' ? `${quest.targetKm} km` : `${quest.minutes}分`}{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>
         </View>
         {!!quest.detail && <Text style={typography.body}>{quest.detail}</Text>}
-        <View style={styles.rewardPanel}>
+        {!duration && <View style={styles.rewardPanel}>
           <Text style={typography.small}>{confirmed !== null || quest.status === 'done' ? '獲得額' : '達成報酬'}</Text>
           <Text style={[typography.number, styles.sheetReward]}>{amountNumber.format(quest.reward)}<Text style={styles.unit}>{yenUnit}</Text></Text>
-        </View>
+        </View>}
         {!demo && error && <Text accessibilityRole="alert" style={[typography.body, styles.error]}>{error}</Text>}
         {confirmed !== null ? (
           <View accessibilityLiveRegion="polite" style={styles.completed}>
@@ -101,15 +113,17 @@ export function QuestDetails({ quest, onClose, onAwarded, onTimer, onHealth }: {
             ) : demo || instant ? <SwipeConfirm onConfirm={confirm} disabled={busy} /> : distance ? (
               <Action label="疑似ヘルスケアを開く" kind="primary" disabled={busy} onPress={onHealth} />
             ) : (
-              <Action label="タイマーを開始する" icon="clock" kind="primary" disabled={busy} onPress={() => onTimer()} />
+              <MissionTimerPanel mission={quest} onAwarded={amount => { setConfirmed(amount); onAwarded(amount); }} />
             )}
             {!demo && (
               <View style={styles.actions}>
-                {canTryTwoMinutes && <Action label="2分スタート（30円）" disabled={busy} onPress={() => onTimer(true)} />}
+                {canTryTwoMinutes && <Action label="まず2分だけ（30円）" disabled={busy || timer.pending}
+                  onPress={() => { onClose(); timer.start(quest, true); }} />}
                 {instant && quest.status === 'todo' && <Action label="開始する" kind="secondary" disabled={busy}
                   onPress={() => { void run(api => api.startQuest(quest.id)); }} />}
-                <Action label="今日はスキップ" kind="text" disabled={busy}
+                {!timingThisMission && <Action label="今日はスキップ" kind="text" disabled={busy}
                   onPress={() => { void run(api => api.skipQuest(quest.id), onClose); }} />
+                }
               </View>
             )}
           </>

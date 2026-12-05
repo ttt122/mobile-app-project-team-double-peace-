@@ -135,11 +135,11 @@ export default function MoreScreen() {
       {!demo && state && <>
         <Card>
           <SectionTitle>端末内データ</SectionTitle>
-          <Action label="サンプルデータを保存" tone="outline" disabled={busy || state.goals.length > 0}
+          <Action label="サンプルデータを保存" tone="outline" disabled={busy}
             onPress={() => { void run(api => api.seedDemo(), ({ created }) => {
-              setNotice({ label: created ? 'サンプルデータを保存しました' : '目標が登録されているため保存できませんでした' });
+              setNotice({ label: created ? 'サンプルデータを保存しました' : '目標があるためサンプルは追加されませんでした' });
             }); }} />
-          {state.goals.length > 0 && <Copy variant="sm" muted>目標が未登録のときにサンプルを保存できます。</Copy>}
+          {state.goals.length > 0 && <Copy variant="sm" muted>目標がある場合、現在のデータが維持されます。</Copy>}
           <Action label="現在のデータをリセット" tone="outline" disabled={busy} onPress={confirmReset} />
         </Card>
         {displayedPlan && (

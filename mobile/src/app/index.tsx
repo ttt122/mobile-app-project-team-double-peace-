@@ -6,7 +6,7 @@ import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 
 import { Action, Ring } from '@/life-bank/interactions';
 import { Passbook, TransactionDetails, TransactionList } from '@/life-bank/ledger';
-import { useMissionTimer } from '@/life-bank/mission-timer';
+import { TimerProgressText, useMissionTimer } from '@/life-bank/mission-timer';
 import { formatYen, shortDate } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestList } from '@/life-bank/quests';
@@ -72,8 +72,23 @@ const loadFirstStep = (api: LifeBankService) => api.getFirstStep();
 
 function FirstStepCard() {
   const { run, busy } = useLifeBankProvider();
-  const { start, open, pending } = useMissionTimer();
+  const { overview } = useLifeBank();
+  const timer = useMissionTimer();
+  const { open, pending } = timer;
   const result = useServiceQuery(loadFirstStep);
+  const active = timer.snapshot;
+  const activeId = timer.originId ?? active?.questId;
+  const activeInList = overview?.quests.some(quest => quest.id === activeId) || timer.activeMission?.id === activeId;
+  if (active) return <View style={styles.first}>
+    <Text style={typography.section}>はじめの一歩</Text>
+    <Text style={typography.strong}>{timer.title}</Text>
+    <TimerProgressText timer={active} />
+    <Action label="進行中のミッションを開く" kind="primary" disabled={busy || pending}
+      onPress={() => {
+        if (activeInList && activeId !== undefined) router.navigate({ pathname: '/quests', params: { quest: String(activeId) } });
+        else open();
+      }} />
+  </View>;
   if (result.status === 'loading') return null;
   const step = 'value' in result ? result.value : null;
   if (!step) return <Action label="おすすめを再読み込み" onPress={result.retry} />;
@@ -86,8 +101,8 @@ function FirstStepCard() {
       return;
     }
     switch (step.action) {
-      case 'resume-timer': open(); break;
-      case 'start-timer': start(step.mission); break;
+      case 'resume-timer':
+      case 'start-timer': router.navigate({ pathname: '/quests', params: { quest: String(step.mission.id), health: '' } }); break;
       case 'update-health': router.navigate({ pathname: '/quests', params: { health: '1', quest: '' } }); break;
       case 'open-mission': router.navigate({ pathname: '/quests', params: { quest: String(step.mission.id), health: '' } }); break;
     }

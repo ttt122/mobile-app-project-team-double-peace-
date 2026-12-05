@@ -6,7 +6,7 @@ import type { EnergyMode } from '@/data/models';
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Card, Field, Action as Choice, styles as form } from '@/features/life-bank/ui';
 import { HealthPanel } from '@/life-bank/health-panel';
-import { MissionTimerShortcut, useMissionTimer } from '@/life-bank/mission-timer';
+import { MissionTimerShortcut, TimerProgressText, useMissionTimer } from '@/life-bank/mission-timer';
 import { Action, Ring, type ToastMessage } from '@/life-bank/interactions';
 import { formatYen, type Overview } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
@@ -33,7 +33,11 @@ export default function QuestsScreen() {
   const completed = quests.filter(quest => quest.status === 'done');
   const skipped = quests.filter(quest => quest.status === 'skipped');
   const healthOpen = !demo && !!state && (showHealth || healthParam === '1');
-  const current = healthOpen ? undefined : quests.find(quest => quest.id === (selected ?? Number(questParam)));
+  const selectedId = selected ?? Number(questParam);
+  const current = healthOpen ? undefined : quests.find(quest => quest.id === selectedId) ??
+    (timer.snapshot && timer.activeMission?.id === selectedId ? timer.activeMission : undefined);
+  const activeId = timer.originId ?? timer.snapshot?.questId;
+  const activeMissingFromToday = !!timer.snapshot && !quests.some(quest => quest.id === activeId);
 
   function closeDetails() {
     if (questParam) router.setParams({ quest: '' });
@@ -56,6 +60,14 @@ export default function QuestsScreen() {
           <Ring total={pending.length + completed.length} count={completed.length} size={68} />
         </View>
         <View style={styles.timer}><MissionTimerShortcut /></View>
+        {activeMissingFromToday && timer.snapshot && <View style={styles.activeTimer}>
+          <Text style={typography.strong}>{timer.title}</Text>
+          <TimerProgressText timer={timer.snapshot} />
+          <Action label="進行中のミッションを開く" kind="primary" onPress={() => {
+            if (timer.activeMission && activeId !== undefined) setSelected(activeId);
+            else timer.open();
+          }} />
+        </View>}
         {!demo && state && <Action label="疑似ヘルスケア" onPress={() => { closeDetails(); setShowHealth(true); }} />}
         {!demo && state && <View style={styles.section}>
           <SectionHeader title="エネルギーモード" />
@@ -88,7 +100,6 @@ export default function QuestsScreen() {
       </Page>
       {healthOpen && state && <HealthPanel key={state.date} health={state.health} onClose={closeHealth} />}
       {current && <QuestDetails key={`${demo}-${current.id}`} quest={current} onClose={closeDetails}
-        onTimer={twoMinute => { if (!timer.pending) { closeDetails(); timer.start(current, twoMinute); } }}
         onHealth={() => { closeDetails(); setShowHealth(true); }} onAwarded={amount => {
         setMessage({
           label: `+${formatYen(amount)}を獲得`,
@@ -126,6 +137,8 @@ function CustomQuestForm({ goals, onSuccess }: { goals: Overview['goals']; onSuc
 }
 
 const styles = StyleSheet.create({
+  activeTimer: { gap: gap(2), padding: gap(4), borderWidth: 1, borderColor: palette.goldLine,
+    backgroundColor: palette.surface, borderRadius: corner.panel },
   timer: { flexDirection: 'row', backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.goldLine, borderRadius: corner.control, overflow: 'hidden' },
   section: { gap: gap(2) },
   summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: palette.surface, borderWidth: 1,

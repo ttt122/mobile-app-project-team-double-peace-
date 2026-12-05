@@ -308,7 +308,7 @@ export function MissionTimerPanel({ mission, onAwarded }: { mission: Quest; onAw
       <Action label="進行中のタイマーを見る" onPress={control.open} />
     </> : <>
       <TimerDisplay timer={null} requiredSeconds={mission.minutes * 60} />
-      <Action label="ミッションを開始する" kind="primary" disabled={control.pending}
+      <Action label={`${mission.minutes}分間の作業を開始する`} kind="primary" disabled={control.pending}
         onPress={() => control.startInline(mission)} />
       {canTryTwoMinutes && <Action label="まず2分だけ（30円）" disabled={control.pending}
         onPress={() => control.startInline(mission, true)} />}

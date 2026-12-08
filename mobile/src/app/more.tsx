@@ -5,6 +5,7 @@ import { Alert, Keyboard, ScrollView, View } from 'react-native';
 import type { Breakdown, Goal, GoalCategory } from '@/data/models';
 import { useLifeBank } from '@/features/life-bank/state';
 import { Action, Card, Copy, Field, SectionTitle, styles } from '@/features/life-bank/ui';
+import { emptyDeadline, formatGoalDeadline, GoalDeadline } from '@/life-bank/goal-deadline';
 import { Toggle, type ToastMessage } from '@/life-bank/interactions';
 import { formatYen } from '@/life-bank/overview';
 import { Page } from '@/life-bank/page';
@@ -67,10 +68,11 @@ export default function MoreScreen() {
   const { demo, setDemo, canUseLocalData, balanceVisible, setBalanceVisible, haptics, setHaptics, reducedMotion, resetScreenState } = useInterface();
   const state = demo ? null : local;
   const router = useRouter();
-  const { goalId } = useLocalSearchParams<{ goalId?: string }>();
+  const { goalId, section } = useLocalSearchParams<{ goalId?: string; section?: string }>();
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<GoalCategory>('技術・キャリア');
-  const [deadline, setDeadline] = useState('');
+  const [deadlineParts, setDeadlineParts] = useState(emptyDeadline);
+  const deadline = formatGoalDeadline(deadlineParts);
   const [aiUrl, setAiUrl] = useState(process.env.EXPO_PUBLIC_LOCAL_AI_URL || 'http://127.0.0.1:8787');
   const [aiToken, setAiToken] = useState('');
   const [aiDraft, setAiDraft] = useState<AiPlanDraft | null>(null);
@@ -198,7 +200,12 @@ export default function MoreScreen() {
             <Action label="計画を閉じる" tone="outline" onPress={() => router.setParams({ goalId: undefined })} />
           </>
         )}
-        <Card>
+        <View key={section ?? 'settings'} style={styles.card} onLayout={({ nativeEvent }) => {
+          if (section === 'new-goal' && scroll.current) {
+            scroll.current.scrollTo({ y: nativeEvent.layout.y, animated: false });
+            router.setParams({ section: undefined });
+          }
+        }}>
           <SectionTitle>新規目標</SectionTitle>
           <Field label="目標タイトル" placeholder="実現したいことを入力" value={title} onChangeText={value => { setTitle(value); invalidateAiDraft(); }} maxLength={80} />
           <Copy variant="sm" style={styles.bold}>分野</Copy>
@@ -206,7 +213,7 @@ export default function MoreScreen() {
             {goalCategories.map((value) => <Action key={value} label={value} compact selected={category === value}
               tone={category === value ? 'soft' : 'outline'} onPress={() => { setCategory(value); invalidateAiDraft(); }} />)}
           </View>
-          <Field label="期限（任意）" placeholder="YYYY-MM-DD" value={deadline} onChangeText={value => { setDeadline(value); invalidateAiDraft(); }} autoCapitalize="none" maxLength={10} />
+          <GoalDeadline value={deadlineParts} onChange={value => { setDeadlineParts(value); invalidateAiDraft(); }} />
           <SectionTitle>MacのローカルAI（任意）</SectionTitle>
           <Copy variant="sm" muted>MacでOllamaとAIサーバーを起動し、表示されたURLと接続コードを入力します。AIの案は確認・編集してから保存できます。</Copy>
           <Field label="MacのAIサーバーURL" value={aiUrl} onChangeText={setAiUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
@@ -235,7 +242,7 @@ export default function MoreScreen() {
                 Keyboard.dismiss();
                 if (aiAccount !== (getAuthState().user?.id ?? null)) return;
                 void run(api => api.createGoalFromAiPlan({ title, category, deadline }, aiDraft), id => {
-                  setTitle(''); setDeadline(''); setAiDraft(null); setEditAi(false); openPlan(id);
+                  setTitle(''); setDeadlineParts(emptyDeadline); invalidateAiDraft(); setEditAi(false); openPlan(id);
                 });
               }} />
               <Action label="案を破棄" tone="outline" onPress={invalidateAiDraft} />
@@ -246,12 +253,12 @@ export default function MoreScreen() {
             Keyboard.dismiss();
             void run((api) => api.createGoal({ title, category, deadline }), (id) => {
               setTitle('');
-              setDeadline('');
+              setDeadlineParts(emptyDeadline);
               invalidateAiDraft();
               openPlan(id);
             });
           }} />
-        </Card>
+        </View>
 
         <Action label={showProfile ? 'プロフィールを閉じる' : 'プロフィール'} tone="outline" onPress={() => setShowProfile(!showProfile)} />
         {showProfile && <ProfileForm profile={state.profile} />}

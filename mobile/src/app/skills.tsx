@@ -20,13 +20,12 @@ export default function GoalsScreen() {
   const goals = overview?.goals ?? [];
   const selected = goals.find(goal => goal.id === selectedId);
 
-
   return (
     <>
       <Page title="目標">
-        {goals.length === 0 ? <Empty icon="skills" title="登録された目標はありません">
-          {!demo && <Action label="目標を作成する" kind="primary" onPress={() => router.navigate('/more')} />}
-        </Empty> : goals.map(goal => (
+        {!demo && <Action label={goals.length ? '目標を追加' : '目標を作成する'} kind="primary"
+          onPress={() => router.navigate('/more?section=new-goal')} />}
+        {goals.length === 0 ? <Empty icon="skills" title="登録された目標はありません" /> : goals.map(goal => (
             <Press key={goal.id} style={styles.goal} onPress={() => setSelectedId(goal.id)}>
               <View style={styles.copy}>
                 <Text style={typography.small}>{goal.category} ・ {status[goal.status]}</Text>

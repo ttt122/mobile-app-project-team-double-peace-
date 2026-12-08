@@ -55,7 +55,7 @@ export default function HomeScreen() {
               })} />
             </View> : <Empty icon="quests" title="今日のミッションはありません" description="登録されたミッションがここに表示されます。">
               {!demo && <>
-                <Action label="目標を作成する" kind="primary" onPress={() => router.navigate('/more')} icon="arrow" />
+                <Action label="目標を作成する" kind="primary" onPress={() => router.navigate('/more?section=new-goal')} icon="arrow" />
                 <Action label="サンプルを見る" kind="text" onPress={() => setDemo(true)} />
               </>}
             </Empty>}
@@ -93,7 +93,7 @@ function FirstStepCard() {
     if (!step) return;
     if (step.kind === 'empty') {
       if (step.action === 'add-missions') void run(api => api.addTasks());
-      else router.navigate('/more');
+      else router.navigate('/more?section=new-goal');
       return;
     }
     switch (step.action) {

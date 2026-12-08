@@ -99,6 +99,17 @@ export default function MoreScreen() {
     setAiError('');
   }
 
+  function handleGoalCreated() {
+    setTitle('');
+    setDeadlineParts(emptyDeadline);
+    invalidateAiDraft();
+    setEditAi(false);
+    Alert.alert('目標を追加しました', undefined, [
+      { text: 'さらに追加する', onPress: () => router.setParams({ goalId: undefined, section: 'new-goal' }) },
+      { text: '目標一覧に戻る', onPress: () => router.navigate('/skills') },
+    ]);
+  }
+
   async function generateAiDraft() {
     if (!state || aiLoading || busy) return;
     const request = ++aiRequest.current;
@@ -269,9 +280,7 @@ export default function MoreScreen() {
               <Action label="このAI計画で目標を作成" tone="gold" disabled={busy || aiLoading} onPress={() => {
                 Keyboard.dismiss();
                 if (aiAccount !== (getAuthState().user?.id ?? null)) return;
-                void run(api => api.createGoalFromAiPlan({ title, deadline }, aiDraft), id => {
-                  setTitle(''); setDeadlineParts(emptyDeadline); invalidateAiDraft(); setEditAi(false); openPlan(id);
-                });
+                void run(api => api.createGoalFromAiPlan({ title, deadline }, aiDraft), handleGoalCreated);
               }} />
               <Action label="案を破棄" tone="outline" onPress={invalidateAiDraft} />
             </View>

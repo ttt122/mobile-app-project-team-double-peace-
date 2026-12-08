@@ -6,6 +6,7 @@ import type { WalletTransaction } from '@/data/models';
 import { componentSizes } from '@/theme/tokens';
 import { Icon } from './icons';
 import { BottomSheet, Count, Press } from './interactions';
+import { Reveal } from './motion';
 import { amountNumber, formatYen, transactionDate, yenUnit, type Overview } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
@@ -14,7 +15,7 @@ export function Passbook({ overview }: { overview: Overview }) {
   const { balanceVisible, setBalanceVisible } = useLifeBank();
   const { totals, earnedToday } = overview;
   return (
-    <View style={styles.passbook}>
+    <Reveal style={styles.passbook}>
       <LinearGradient colors={['#c3b994', '#94865e', '#645b3d']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
         style={styles.hero}>
         <View style={styles.heroTop}>
@@ -71,7 +72,7 @@ export function Passbook({ overview }: { overview: Overview }) {
           </View>
         </View>
       </View>
-    </View>
+    </Reveal>
   );
 }
 

@@ -1,7 +1,8 @@
 import type { PropsWithChildren } from 'react';
-import { StyleSheet, Text, TextInput, View, type TextInputProps, type TextProps } from 'react-native';
+import { StyleSheet, Text, View, type TextInputProps, type TextProps } from 'react-native';
 
 import { Press } from '@/life-bank/interactions';
+import { MotionInput, Reveal } from '@/life-bank/motion';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
 import { fontSize } from '@/theme/tokens';
 
@@ -16,7 +17,7 @@ export function SectionTitle({ children }: PropsWithChildren) {
 }
 
 export function Card({ children }: PropsWithChildren) {
-  return <View style={styles.card}>{children}</View>;
+  return <Reveal style={styles.card}>{children}</Reveal>;
 }
 
 export function Action({ label, onPress, disabled = false, tone = 'soft', selected, compact = false }: {
@@ -37,7 +38,7 @@ export function Field({ label, style, ...props }: TextInputProps & { label: stri
   return (
     <View style={styles.field}>
       <Text style={typography.strong}>{label}</Text>
-      <TextInput accessibilityLabel={label} placeholderTextColor={palette.muted}
+      <MotionInput accessibilityLabel={label} placeholderTextColor={palette.muted}
         style={[typography.body, styles.input, props.multiline && styles.multiline, style]} {...props} />
     </View>
   );

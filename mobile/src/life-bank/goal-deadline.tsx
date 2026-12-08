@@ -1,7 +1,8 @@
 import { useRef, type ComponentRef } from 'react';
-import { Keyboard, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, StyleSheet, View, type TextInput } from 'react-native';
 
 import { Copy, styles } from '@/features/life-bank/ui';
+import { MotionInput } from '@/life-bank/motion';
 import { gap, palette, typography } from '@/life-bank/theme';
 
 export const emptyDeadline = { year: '', month: '', day: '' };
@@ -44,7 +45,7 @@ export function GoalDeadline({ value, onChange }: {
       <View style={dateStyles.row}>
         {fields.map(({ key, label, placeholder }, index) => (
           <View key={key} style={[dateStyles.part, key === 'year' && dateStyles.year]}>
-            <TextInput ref={input => { inputs.current[index] = input; }}
+            <MotionInput ref={input => { inputs.current[index] = input; }}
               accessibilityLabel={`期限の${label}`} placeholder={placeholder} placeholderTextColor={palette.muted}
               value={value[key]} onChangeText={text => update(index, text)}
               keyboardType="number-pad" inputMode="numeric" selectTextOnFocus

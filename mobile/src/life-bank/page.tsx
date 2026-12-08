@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './icons';
 import { Action, IconButton, Press, Pulse, Toast, type ToastMessage } from './interactions';
+import { Reveal } from './motion';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 import { layout } from '@/theme/tokens';
@@ -18,6 +19,7 @@ const menuItems = [
 ] as const;
 
 function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: boolean; reload: () => void }) {
+  const { reducedMotion } = useLifeBank();
   const [expanded, setExpanded] = useState(false);
   const [actionsTop, setActionsTop] = useState(0);
   const [toggleLayout, setToggleLayout] = useState<LayoutRectangle | null>(null);
@@ -50,7 +52,8 @@ function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: b
           </Press>
         </View>
       </View>
-      {menuOpen && <Modal transparent visible onRequestClose={closeMenu} statusBarTranslucent navigationBarTranslucent>
+      {menuOpen && <Modal transparent visible onRequestClose={closeMenu}
+        animationType={reducedMotion ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent>
         <View style={styles.overlay} accessibilityViewIsModal onAccessibilityEscape={closeMenu}>
           <Pressable accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={closeMenu} />
           <SafeAreaView style={styles.overlay} pointerEvents="box-none">
@@ -59,18 +62,20 @@ function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: b
                 style={[styles.menuToggle, styles.closeToggle, { top: toggleTop, width: toggleLayout.width, height: toggleLayout.height }]}>
                 <Icon name="close" size={21} color={palette.goldInk} />
               </Press>
-              <ScrollView keyboardShouldPersistTaps="always" style={styles.menuPanel} contentContainerStyle={styles.menuContent}>
-                {menuItems.map(item => (
-                  <Press key={item.path} accessibilityLabel={item.label} style={styles.menuItem} onPress={() => {
-                    closeMenu();
-                    router.navigate(item.path);
-                  }}>
-                    <Icon name={item.icon} size={20} color={palette.goldInk} />
-                    <Text style={[typography.strong, styles.menuLabel]}>{item.label}</Text>
-                    <Icon name="chevron" size={15} color={palette.muted} />
-                  </Press>
-                ))}
-              </ScrollView>
+              <Reveal style={styles.menuPanel}>
+                <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={styles.menuContent}>
+                  {menuItems.map(item => (
+                    <Press key={item.path} accessibilityLabel={item.label} style={styles.menuItem} onPress={() => {
+                      closeMenu();
+                      router.navigate(item.path);
+                    }}>
+                      <Icon name={item.icon} size={20} color={palette.goldInk} />
+                      <Text style={[typography.strong, styles.menuLabel]}>{item.label}</Text>
+                      <Icon name="chevron" size={15} color={palette.muted} />
+                    </Press>
+                  ))}
+                </ScrollView>
+              </Reveal>
             </View>
           </SafeAreaView>
         </View>
@@ -101,10 +106,10 @@ export function Page({ title, description, children, showWithoutData = false, ho
             refreshing={refreshing && Boolean(overview)}
             onRefresh={reload} colors={[palette.goldInk]} tintColor={palette.goldInk}
             progressBackgroundColor={palette.surface} /> : undefined}>
-          {!home && <View style={styles.pageTitle}>
+          {!home && <Reveal style={styles.pageTitle}>
             <Text accessibilityRole="header" style={typography.title}>{title}</Text>
             {description && <Text style={typography.small}>{description}</Text>}
-          </View>}
+          </Reveal>}
           {error && <Empty title="再読み込みが必要です" icon="refresh" description={error}>
             <Action label="再読み込み" icon="refresh" onPress={reload} disabled={refreshing} />
           </Empty>}
@@ -131,14 +136,14 @@ export function Empty({ title, description, icon, children }: PropsWithChildren<
   title: string; description?: string; icon: IconName;
 }>) {
   return (
-    <View style={styles.empty}>
+    <Reveal style={styles.empty}>
       <View style={styles.emptyIcon}><Icon name={icon} size={21} color={palette.goldInk} /></View>
       <View style={styles.emptyCopy}>
         <Text style={typography.strong}>{title}</Text>
         {description && <Text style={typography.small}>{description}</Text>}
       </View>
       {children && <View style={styles.emptyAction}>{children}</View>}
-    </View>
+    </Reveal>
   );
 }
 

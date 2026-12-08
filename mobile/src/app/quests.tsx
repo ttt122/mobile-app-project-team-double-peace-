@@ -8,6 +8,7 @@ import { HealthPanel } from '@/life-bank/health-panel';
 import { Icon } from '@/life-bank/icons';
 import { TimerProgressText, useMissionTimer } from '@/life-bank/mission-timer';
 import { Action, Ring, type ToastMessage } from '@/life-bank/interactions';
+import { ProgressFill, Reveal } from '@/life-bank/motion';
 import { formatYen, type Overview } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestDetails, QuestList } from '@/life-bank/quests';
@@ -57,7 +58,7 @@ export default function QuestsScreen() {
   return (
     <>
       <Page title="ミッション" notice={{ message: current || healthOpen ? null : message, onDismiss: () => setMessage(null) }}>
-        <View style={styles.summary}>
+        <Reveal style={styles.summary}>
           <View style={styles.copy}>
             <Text style={typography.section}>今日の進捗</Text>
             <Text style={typography.muted}>{completed.length}件 達成・{pending.length}件 残り</Text>
@@ -66,8 +67,8 @@ export default function QuestsScreen() {
               : 'まずはひとつ、できることから。'}</Text>
           </View>
           <Ring total={pending.length + completed.length} count={completed.length} size={68} />
-        </View>
-        <View style={styles.section}>
+        </Reveal>
+        <Reveal style={styles.section}>
           <SectionHeader title="取り組むミッション" />
           {activeMissingFromToday && timer.snapshot && <View style={styles.activeTimer}>
             <View style={styles.activeHeading}>
@@ -93,16 +94,16 @@ export default function QuestsScreen() {
                     }} />}
                 </Empty>)}
           {firstStepQuery.status === 'error' && !demo && <Action label="おすすめを再読み込み" onPress={firstStepQuery.retry} />}
-        </View>
-        {completed.length > 0 && <View style={styles.section}>
+        </Reveal>
+        {completed.length > 0 && <Reveal style={styles.section}>
           <SectionHeader title="達成済み" />
           <QuestList quests={completed} onSelect={quest => setSelected(quest.id)} />
-        </View>}
-        {skipped.length > 0 && <View style={styles.section}>
+        </Reveal>}
+        {skipped.length > 0 && <Reveal style={styles.section}>
           <SectionHeader title="スキップ済み" />
           <QuestList quests={skipped} onSelect={quest => setSelected(quest.id)} />
-        </View>}
-        {visibleGoals.length > 0 && <View style={styles.section}>
+        </Reveal>}
+        {visibleGoals.length > 0 && <Reveal style={styles.section}>
           <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />
           <View style={styles.goals}>
             {visibleGoals.map(goal => (
@@ -112,14 +113,14 @@ export default function QuestsScreen() {
                   <Text style={typography.small}>累計 {goal.progress.done}/{goal.progress.total} 件達成</Text>
                   <View accessible accessibilityRole="progressbar" accessibilityLabel={`${goal.title}の進捗`}
                     accessibilityValue={{ text: `${goal.progress.total}件中${goal.progress.done}件を達成` }} style={styles.goalTrack}>
-                    <View style={[styles.goalFill, { width: `${Math.max(0, Math.min(100, goal.progress.percent))}%` }]} />
+                    <ProgressFill percent={goal.progress.percent} style={styles.goalFill} />
                   </View>
                 </View>
                 <Text style={styles.goalPercent}>{Math.max(0, Math.min(100, goal.progress.percent))}%</Text>
               </View>
             ))}
           </View>
-        </View>}
+        </Reveal>}
         {!demo && overview && <View style={styles.section}>
           {overview.goals.some(goal => goal.status === 'active') && (pending.length > 0 || completed.length > 0 || activeMissingFromToday) &&
             <Action label="ミッションを追加" kind="primary" disabled={busy}

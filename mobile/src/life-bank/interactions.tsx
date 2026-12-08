@@ -15,6 +15,7 @@ import { layout, overlay } from '@/theme/tokens';
 
 const nativeDriver = Platform.OS !== 'web';
 const easeOut = Easing.out(Easing.cubic);
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 function animate(value: Animated.Value, toValue: number, duration: number) {
   return Animated.timing(value, { toValue, duration, easing: easeOut, useNativeDriver: nativeDriver, isInteraction: false });
@@ -25,17 +26,20 @@ type PressProps = Omit<PressableProps, 'children' | 'style'> & PropsWithChildren
 export function Press({ children, style, onPressIn, onPressOut, ...props }: PressProps) {
   const { reducedMotion } = useLifeBank();
   const [shade] = useState(() => new Animated.Value(0));
+  const [scale] = useState(() => new Animated.Value(1));
   const [focused, setFocused] = useState(false);
   const ripple = Platform.OS === 'android' && !reducedMotion;
 
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       {...props}
+      {...(!nativeDriver ? { dataSet: { lifeBankPress: 'true' } } : {})}
       android_ripple={ripple ? { color: '#211c141a', foreground: true } : undefined}
       onFocus={event => { setFocused(true); props.onFocus?.(event); }}
       onBlur={event => { setFocused(false); props.onBlur?.(event); }}
       onPressIn={event => {
+        if (nativeDriver && !reducedMotion) animate(scale, 0.98, 95).start();
         if (!ripple) {
           shade.stopAnimation();
           shade.setValue(1);
@@ -43,14 +47,18 @@ export function Press({ children, style, onPressIn, onPressOut, ...props }: Pres
         onPressIn?.(event);
       }}
       onPressOut={event => {
+        if (nativeDriver && !reducedMotion) {
+          Animated.spring(scale, { toValue: 1, stiffness: 340, damping: 27, mass: 0.75,
+            useNativeDriver: true, isInteraction: false }).start();
+        }
         if (!ripple) animate(shade, 0, reducedMotion ? 0 : motion.press).start();
         onPressOut?.(event);
       }}
-      style={[styles.press, style]}>
+      style={[styles.press, style, nativeDriver && !reducedMotion && { transform: [{ scale }] }]}>
       {children}
       {!ripple && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { opacity: shade }]} />}
       {focused && Platform.OS === 'web' && <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.focus]} />}
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 
@@ -195,7 +203,9 @@ export function SearchField({ value, onChange }: { value: string; onChange: (val
       <Icon name="search" size={19} color={palette.goldInk} />
       <View style={styles.grow}>
         <Animated.Text accessible={false} accessibilityElementsHidden importantForAccessibility="no"
-          style={[typography.small, styles.fieldLabel, { opacity }]}>{label}</Animated.Text>
+          style={[typography.small, styles.fieldLabel, { opacity,
+            transform: [{ translateY: reducedMotion ? 0 : opacity.interpolate({ inputRange: [0, 1], outputRange: [4, 0] }) }],
+          }]}>{label}</Animated.Text>
         <TextInput accessibilityLabel={label} autoCapitalize="none" autoCorrect={false} value={value}
           onChangeText={onChange} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           placeholder={floating ? undefined : label} placeholderTextColor={palette.muted} returnKeyType="search"

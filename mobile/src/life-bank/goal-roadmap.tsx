@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { Breakdown } from '@/data/models';
 import { Icon } from '@/life-bank/icons';
+import { ProgressFill, Reveal } from '@/life-bank/motion';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
 import type { GoalProgress } from '@/services/life-bank';
 import type { SkillProgress, SkillStatus } from '@/services/skills';
@@ -27,7 +28,7 @@ export function MissionProgress({ progress }: { progress: GoalProgress }) {
         <Text style={[typography.strong, typography.number]}>{percent}%</Text>
       </View>
       <View style={styles.track}>
-        <View style={[styles.fill, { width: `${percent}%` }, done === total && styles.fillComplete]} />
+        <ProgressFill percent={percent} style={[styles.fill, done === total && styles.fillComplete]} />
       </View>
     </View>
   );
@@ -58,7 +59,7 @@ export function SkillRoadmap({ skills, active }: { skills: SkillProgress[]; acti
     : undefined;
 
   return (
-    <View style={styles.section}>
+    <Reveal style={styles.section}>
       <Text accessibilityRole="header" style={typography.section}>スキルロードマップ</Text>
       <View>
         {skills.map((skill, index) => {
@@ -78,14 +79,14 @@ export function SkillRoadmap({ skills, active }: { skills: SkillProgress[]; acti
           );
         })}
       </View>
-    </View>
+    </Reveal>
   );
 }
 
 export function PlanRoadmap({ levels }: { levels: Pick<Breakdown['levels'][number], 'label' | 'text'>[] }) {
   const steps = [...levels].reverse();
   return (
-    <View style={styles.section}>
+    <Reveal style={styles.section}>
       <Text accessibilityRole="header" style={typography.section}>目標までの道のり</Text>
       <View>
         {steps.map((step, index) => (
@@ -95,7 +96,7 @@ export function PlanRoadmap({ levels }: { levels: Pick<Breakdown['levels'][numbe
           </RoadmapStep>
         ))}
       </View>
-    </View>
+    </Reveal>
   );
 }
 

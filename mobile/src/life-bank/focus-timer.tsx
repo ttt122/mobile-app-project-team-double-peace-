@@ -5,6 +5,7 @@ import { componentSizes } from '@/theme/tokens';
 import { readyCountdown, updateCountdown } from './countdown';
 import { Icon } from './icons';
 import { Action, BottomSheet, Press } from './interactions';
+import { ProgressFill } from './motion';
 import { corner, gap, palette, typography } from './theme';
 
 const durations = [1, 5, 15, 25];
@@ -39,7 +40,7 @@ export function FocusTimerProvider({ children }: PropsWithChildren) {
             <Text style={styles.clock} numberOfLines={1} adjustsFontSizeToFit
               accessibilityLabel={`残り${Math.floor(seconds / 60)}分${seconds % 60}秒`}>{clock}</Text>
             <View style={styles.track}>
-              <View style={[styles.fill, { width: `${100 * (1 - timer.remainingMs / (timer.minutes * 60_000))}%` }]} />
+              <ProgressFill percent={100 * (1 - timer.remainingMs / (timer.minutes * 60_000))} style={styles.fill} />
             </View>
           </View>
           {adjustable && <View style={styles.choices}>

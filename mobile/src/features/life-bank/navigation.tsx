@@ -1,10 +1,14 @@
 import { BlurTargetView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router/js-tabs';
-import { createRef, useEffect, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
+import { createRef, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
 import { Platform, Pressable, StyleSheet, useColorScheme, useWindowDimensions, View } from 'react-native';
-import { useDerivedValue, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
+import {
+  cancelAnimation, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { useLifeBank } from '@/life-bank/session';
 import { gap, motion, palette } from '@/life-bank/theme';
@@ -23,6 +27,20 @@ type TabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>
 const android = Platform.OS === 'android';
 const web = Platform.OS === 'web';
 
+function snapToTab(index: number, reducedMotion: boolean) {
+  'worklet';
+  return reducedMotion ? index : withSpring(index, {
+    stiffness: 340, damping: 32, mass: 0.82, overshootClamping: true,
+  });
+}
+
+function tabBounce(reducedMotion: boolean) {
+  return reducedMotion ? 0 : withDelay(65, withSequence(
+    withTiming(1, { duration: 85 }),
+    withSpring(0, { stiffness: 300, damping: 16, mass: 0.55 }),
+  ));
+}
+
 export function LifeBankNavigation() {
   const { reducedMotion } = useLifeBank();
   const { bottom } = useSafeAreaInsets();
@@ -34,29 +52,39 @@ export function LifeBankNavigation() {
   const screenPadding = bottomOffset + dockHeight - gap(2);
 
   return (
-    <Tabs
-      backBehavior="history"
-      screenLayout={({ children, route }) => android ? (
-        <BlurTargetView ref={blurTargets[route.name]} style={[styles.screen, { paddingBottom: screenPadding }]}>
-          {children}
-        </BlurTargetView>
-      ) : (
-        <View style={[styles.screen, { paddingBottom: screenPadding }]}>{children}</View>
-      )}
-      screenOptions={{
-        headerShown: false,
-        animation: reducedMotion ? 'none' : 'fade',
-        transitionSpec: reducedMotion ? undefined : { animation: 'timing', config: { duration: motion.page } },
-        sceneStyle: { backgroundColor: palette.background },
-      }}
-      tabBar={props => (
-        <GlassTabBar {...props} bottomOffset={bottomOffset} blurTarget={blurTargets[props.state.routes[props.state.index]?.name]} />
-      )}>
-      {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />)}
-      <Tabs.Screen name="more" options={{ title: '設定' }} />
-      <Tabs.Screen name="auth-test" options={{ title: 'アカウント' }} />
-      <Tabs.Screen name="explore" options={{ href: null }} />
-    </Tabs>
+    <GestureHandlerRootView style={styles.screen}>
+      <Tabs
+        backBehavior="history"
+        screenLayout={({ children, route }) => android ? (
+          <BlurTargetView ref={blurTargets[route.name]} style={[styles.screen, { paddingBottom: screenPadding }]}>
+            {children}
+          </BlurTargetView>
+        ) : (
+          <View style={[styles.screen, { paddingBottom: screenPadding }]}>{children}</View>
+        )}
+        screenOptions={{
+          headerShown: false,
+          animation: reducedMotion ? 'none' : 'fade',
+          transitionSpec: reducedMotion ? undefined : { animation: 'timing', config: { duration: motion.page } },
+          sceneStyleInterpolator: reducedMotion ? undefined : ({ current }) => ({
+            sceneStyle: {
+              opacity: current.progress.interpolate({ inputRange: [-1, 0, 1], outputRange: [0, 1, 0] }),
+              transform: [{
+                translateX: current.progress.interpolate({ inputRange: [-1, 0, 1], outputRange: [-10, 0, 10] }),
+              }],
+            },
+          }),
+          sceneStyle: { backgroundColor: palette.background },
+        }}
+        tabBar={props => (
+          <GlassTabBar {...props} bottomOffset={bottomOffset} blurTarget={blurTargets[props.state.routes[props.state.index]?.name]} />
+        )}>
+        {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />)}
+        <Tabs.Screen name="more" options={{ title: '設定' }} />
+        <Tabs.Screen name="auth-test" options={{ title: 'アカウント' }} />
+        <Tabs.Screen name="explore" options={{ href: null }} />
+      </Tabs>
+    </GestureHandlerRootView>
   );
 }
 
@@ -66,25 +94,32 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
   const { haptics, reducedMotion } = useLifeBank();
   const { left, right } = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const dockWidth = Math.min(Math.round((width - left - right) * 0.93), layout.maxWidth);
+  const [webWidth, setWebWidth] = useState(0);
+  const availableWidth = web ? webWidth : width - left - right;
+  const dockWidth = Math.min(Math.round(availableWidth * 0.93), layout.maxWidth);
   const dark = useColorScheme() === 'dark';
   const activeName = state.routes[state.index]?.name;
   const activeIndex = tabs.findIndex(tab => tab.name === activeName);
   const tabSpacing = (dockWidth - edgeTabInset * 2) / (tabs.length - 1);
   const position = useSharedValue(Math.max(0, activeIndex));
+  const iconPosition = useSharedValue(activeIndex);
+  const iconBounce = useSharedValue(0);
+  const previousIndex = useRef(activeIndex);
+  const dragOrigin = useSharedValue<number | null>(null);
   const presence = useSharedValue(activeIndex < 0 ? 0 : 1);
   const center = useDerivedValue(() => edgeTabInset + position.get() * tabSpacing);
   const path = useDerivedValue(() => dockPath(dockWidth, center.get(), presence.get()));
 
   useEffect(() => {
-    if (activeIndex >= 0) {
-      position.set(reducedMotion ? activeIndex : withSpring(activeIndex, {
-        stiffness: 340, damping: 32, mass: 0.82, overshootClamping: true,
-      }));
-    }
+    dragOrigin.set(null);
+    iconPosition.set(activeIndex);
+    if (activeIndex >= 0) position.set(snapToTab(activeIndex, reducedMotion));
+    const tabChanged = previousIndex.current !== activeIndex;
+    previousIndex.current = activeIndex;
+    iconBounce.set(activeIndex >= 0 && tabChanged ? tabBounce(reducedMotion) : 0);
     const visible = activeIndex >= 0 ? 1 : 0;
     presence.set(reducedMotion ? visible : withTiming(visible, { duration: motion.press }));
-  }, [activeIndex, position, presence, reducedMotion]);
+  }, [activeIndex, dragOrigin, iconBounce, iconPosition, position, presence, reducedMotion]);
 
   function feedback() {
     if (!haptics || web) return;
@@ -94,42 +129,94 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
     void effect.catch(() => {});
   }
 
+  function selectTab(index: number) {
+    const route = state.routes.find(item => item.name === tabs[index]?.name);
+    if (route) {
+      const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+      if (!event.defaultPrevented) {
+        if (index === activeIndex) {
+          iconBounce.set(tabBounce(reducedMotion));
+        } else {
+          feedback();
+          navigateToTab(route.key);
+        }
+        return;
+      }
+    }
+    iconPosition.set(activeIndex);
+    if (activeIndex >= 0) position.set(snapToTab(activeIndex, reducedMotion));
+  }
+
+  function positionForDrag(origin: number, translationX: number) {
+    'worklet';
+    return Math.min(tabs.length - 1, Math.max(0, origin + translationX / tabSpacing));
+  }
+
+  const pan = usePanGesture({
+    enabled: activeIndex >= 0 && tabSpacing > 0,
+    // Horizontal movement activates the drag, even after a stationary hold.
+    activeOffsetX: [-6, 6],
+    failOffsetY: [-14, 14],
+    maxPointers: 1,
+    shouldCancelWhenOutside: false,
+    cancelsJSResponder: true,
+    onActivate: ({ translationX }) => {
+      cancelAnimation(position);
+      iconBounce.set(0);
+      const origin = position.get();
+      dragOrigin.set(origin);
+      const next = positionForDrag(origin, translationX);
+      position.set(next);
+      iconPosition.set(next);
+    },
+    onUpdate: ({ translationX }) => {
+      const origin = dragOrigin.get();
+      if (origin === null) return;
+      const next = positionForDrag(origin, translationX);
+      position.set(next);
+      iconPosition.set(next);
+    },
+    onDeactivate: ({ canceled, translationX }) => {
+      const origin = dragOrigin.get();
+      if (origin === null) return;
+      dragOrigin.set(null);
+      const index = canceled ? activeIndex : Math.round(positionForDrag(origin, translationX));
+      iconPosition.set(index);
+      position.set(snapToTab(index, reducedMotion));
+      if (index !== activeIndex) scheduleOnRN(selectTab, index);
+    },
+  });
+
   return (
-    <View pointerEvents="box-none" style={[styles.overlay, { bottom: bottomOffset, left, right }]}>
-      <View pointerEvents="box-none" style={[styles.dock, { width: dockWidth }]}>
-        <View pointerEvents="none" style={styles.material}>
-          <DockGlass width={dockWidth} dark={dark} path={path} center={center} presence={presence}
-            icon={tabs[activeIndex]?.path} tabs={tabs} tabSpacing={tabSpacing} blurTarget={blurTarget} />
+    <View pointerEvents="box-none" style={[styles.overlay, { bottom: bottomOffset, left, right }]}
+      onLayout={web ? ({ nativeEvent }) => setWebWidth(nativeEvent.layout.width) : undefined}>
+      {dockWidth > 0 && <GestureDetector gesture={pan} touchAction="pan-y" userSelect="none">
+        <View collapsable={false} style={[styles.dock, { width: dockWidth }]}>
+          <View pointerEvents="none" style={styles.material}>
+            <DockGlass width={dockWidth} dark={dark} path={path} center={center} presence={presence}
+              iconPosition={iconPosition} iconBounce={iconBounce} tabs={tabs} tabSpacing={tabSpacing} blurTarget={blurTarget} />
+          </View>
+          <View pointerEvents="box-none" accessibilityRole="tablist" style={StyleSheet.absoluteFill}>
+            {tabs.map((tab, index) => {
+              const tabCenter = edgeTabInset + index * tabSpacing;
+              const touchWidth = Math.max(48, tabSpacing);
+              return (
+                <Pressable
+                  key={tab.name}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: index === activeIndex }}
+                  accessibilityLabel={tab.label}
+                  testID={`life-bank-tab-${tab.name}`}
+                  style={[styles.tab, {
+                    left: tabCenter - touchWidth / 2, width: touchWidth,
+                  }]}
+                  onPress={() => selectTab(index)}
+                />
+              );
+            })}
+          </View>
         </View>
-        <View pointerEvents="box-none" accessibilityRole="tablist" style={StyleSheet.absoluteFill}>
-          {tabs.map((tab, index) => {
-            const route = state.routes.find(item => item.name === tab.name);
-            const selected = index === activeIndex;
-            const tabCenter = edgeTabInset + index * tabSpacing;
-            const touchWidth = Math.max(48, tabSpacing);
-            return (
-              <Pressable
-                key={tab.name}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
-                accessibilityLabel={tab.label}
-                testID={`life-bank-tab-${tab.name}`}
-                style={[styles.tab, {
-                  left: tabCenter - touchWidth / 2, width: touchWidth,
-                }]}
-                onPress={() => {
-                  if (!route) return;
-                  const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                  if (!selected && !event.defaultPrevented) {
-                    feedback();
-                    navigateToTab(route.key);
-                  }
-                }}
-              />
-            );
-          })}
-        </View>
-      </View>
+      </GestureDetector>}
     </View>
   );
 }

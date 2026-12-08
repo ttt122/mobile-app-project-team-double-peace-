@@ -6,7 +6,7 @@ import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 
 import { Action, Ring } from '@/life-bank/interactions';
 import { Passbook, TransactionDetails, TransactionList } from '@/life-bank/ledger';
-import { TimerProgressText, useMissionTimer } from '@/life-bank/mission-timer';
+import { TimerDisplay, useMissionTimer } from '@/life-bank/mission-timer';
 import { formatYen, shortDate } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestList } from '@/life-bank/quests';
@@ -74,20 +74,14 @@ function FirstStepCard() {
   const { run, busy } = useLifeBankProvider();
   const { overview } = useLifeBank();
   const timer = useMissionTimer();
-  const { open, pending } = timer;
+  const { open, pending, snapshot: active } = timer;
   const result = useServiceQuery(loadFirstStep);
-  const active = timer.snapshot;
-  const activeId = timer.originId ?? active?.questId;
-  const activeInList = overview?.quests.some(quest => quest.id === activeId) || timer.activeMission?.id === activeId;
   if (active) return <View style={styles.first}>
     <Text style={typography.section}>はじめの一歩</Text>
     <Text style={typography.strong}>{timer.title}</Text>
-    <TimerProgressText timer={active} />
-    <Action label="進行中のミッションを開く" kind="primary" disabled={busy || pending}
-      onPress={() => {
-        if (activeInList && activeId !== undefined) router.navigate({ pathname: '/quests', params: { quest: String(activeId) } });
-        else open();
-      }} />
+    <TimerDisplay timer={active} requiredSeconds={active.totalSeconds} />
+    <Action label={active.canComplete ? '達成を記録する' : 'タイマーを開く'} kind="primary"
+      disabled={pending} onPress={open} />
   </View>;
   if (result.status === 'loading') return null;
   const step = 'value' in result ? result.value : null;
@@ -101,14 +95,20 @@ function FirstStepCard() {
       return;
     }
     switch (step.action) {
-      case 'resume-timer':
-      case 'start-timer': router.navigate({ pathname: '/quests', params: { quest: String(step.mission.id), health: '' } }); break;
+      case 'resume-timer': open(); break;
+      case 'start-timer': {
+        const { id, title } = step.mission;
+        timer.start(overview?.quests.find(quest => quest.id === id) ?? { id, title });
+        break;
+      }
       case 'update-health': router.navigate({ pathname: '/quests', params: { health: '1', quest: '' } }); break;
       case 'open-mission': router.navigate({ pathname: '/quests', params: { quest: String(step.mission.id), health: '' } }); break;
     }
   }
 
-  const label = step.kind === 'mission' ? step.action === 'resume-timer' ? 'タイマーに戻る' : '今すぐ始める'
+  const timedMission = step.kind === 'mission' && step.action === 'start-timer' ? step.mission : null;
+  const label = step.kind === 'mission' ? timedMission ? `${timedMission.minutes}分間の計測を開始`
+    : step.action === 'resume-timer' ? 'タイマーに戻る' : '今すぐ始める'
     : step.action === 'add-missions' ? 'ミッションを追加' : '目標を作成する';
 
   return (
@@ -117,10 +117,13 @@ function FirstStepCard() {
       {step.kind === 'mission' && <>
         <Text style={typography.strong}>{step.mission.title}</Text>
         <Text style={typography.small}>
-          {step.mission.completionType === 'distance' ? '距離ミッション' : `${step.mission.minutes}分`} ・ {formatYen(step.mission.reward)}
+          {step.mission.completionType === 'distance' ? '距離ミッション ・ '
+            : step.mission.completionType === 'instant' ? `目安 ${step.mission.minutes}分 ・ ` : ''}
+          達成報酬 {formatYen(step.mission.reward)}
         </Text>
       </>}
       <Text style={typography.muted}>{step.reason}</Text>
+      {timedMission && <TimerDisplay timer={null} requiredSeconds={timedMission.minutes * 60} />}
       <Action label={label} disabled={busy || pending} kind="primary" onPress={begin} />
     </View>
   );

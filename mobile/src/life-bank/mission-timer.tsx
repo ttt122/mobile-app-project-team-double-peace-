@@ -234,7 +234,7 @@ export function TimerProgressText({ timer }: { timer: FocusTimerSnapshot }) {
   </View>;
 }
 
-function TimerDisplay({ timer, requiredSeconds }: { timer: FocusTimerSnapshot | null; requiredSeconds: number }) {
+export function TimerDisplay({ timer, requiredSeconds }: { timer: FocusTimerSnapshot | null; requiredSeconds: number }) {
   const total = timer?.totalSeconds ?? requiredSeconds;
   const elapsed = timer?.elapsedSeconds ?? 0;
   const remaining = timer?.remainingSeconds ?? requiredSeconds;

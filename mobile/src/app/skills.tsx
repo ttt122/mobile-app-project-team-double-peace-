@@ -11,6 +11,7 @@ import { corner, gap, palette, typography } from '@/life-bank/theme';
 import { useServiceQuery } from '@/life-bank/use-service-query';
 import type { LifeBankService } from '@/services/life-bank';
 import type { SkillStatus } from '@/services/skills';
+import { isIndependentAiGoal } from '@/services/plans';
 
 const status: Record<Goal['status'], string> = { active: '進行中', done: '達成済み', archived: 'アーカイブ済み' };
 
@@ -28,7 +29,7 @@ export default function GoalsScreen() {
         {goals.length === 0 ? <Empty icon="skills" title="登録された目標はありません" /> : goals.map(goal => (
             <Press key={goal.id} style={styles.goal} onPress={() => setSelectedId(goal.id)}>
               <View style={styles.copy}>
-                <Text style={typography.small}>{goal.category} ・ {status[goal.status]}</Text>
+                <Text style={typography.small}>{isIndependentAiGoal(goal) ? 'AI計画' : goal.category} ・ {status[goal.status]}</Text>
                 <Text style={typography.section}>{goal.title}</Text>
                 <Text style={typography.small}>{goal.progress.total > 0 ? 'ミッションの達成状況' : 'ミッションはありません'}</Text>
               </View>

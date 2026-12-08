@@ -506,21 +506,31 @@ const empty = await api.load();
 
 内部 TypeScript 名 `Quest`、表 `quests`、経路 `/quests`、公開関数 `createQuest` / `completeQuest`、参照キー `quest:{id}:complete` は互換性のため維持する。利用者向け表記は B が「ミッション」に置換する。内部リポジトリ `clearAll()` は `resetDemo` の排他トランザクション内専用、`createAuthController(getClient)` は `auth.ts` の状態制御と Node モックテスト用で画面から呼ばない。
 
-## 16. MacローカルAIの任意デモ経路（2026-12-08）
+## 16. MacローカルAIの目標起点デモ経路（2026-12-08 更新）
 
-有料APIを使わず、`mobile/scripts/local-ai-server.cjs`（`npm run local-ai`）が同じMacのOllama `127.0.0.1:11434` にだけ問い合わせる。Expo Goからは同一LANのMacの `Phone URL` と起動時に表示される `Connection code` を使う。既存の `createGoal` とテンプレート経路はそのまま有効。ネットワークが必要なのは案の生成時だけで、保存後の日次ミッション生成は端末内で実行する。
+有料APIを使わず、`mobile/scripts/local-ai-server.cjs`（`npm run local-ai`）が同じMacのOllama `127.0.0.1:11434` にだけ問い合わせる。Expo Goからは同一LANのMacの `Phone URL` と起動時に表示される `Connection code` を使う。新規目標画面では分野選択を表示せず、入力した目標からAIが段階・スキル・ミッションを独自に構成する。既存のカテゴリ別 `createGoal` は既存データと内部互換のため維持するが、新規目標画面からは呼ばない。ネットワークが必要なのは案の生成時だけで、保存後の日次ミッション生成は端末内で実行する。
 
 ```ts
-type AiPlanRequest = { title: string; category: GoalCategory; abilityNote: string;
-  dailyMinutes: number; deadline: string };
-type AiPlanDraft = { stages: string[]; quests: { title: string; detail: string }[] };
+type AiPlanRequest = { title: string; abilityNote: string; dailyMinutes: number; deadline: string };
+type AiQuestRole = 'start' | 'small' | 'action' | 'focus' | 'review' | 'plan';
+type AiPlanDraft = {
+  successCriterion: string; reviewAction: string;
+  stages: string[]; skills: string[];
+  quests: { role: AiQuestRole; title: string; detail: string; skill: string }[];
+};
 requestLocalAiPlan(endpoint: string, token: string, input: AiPlanRequest): Promise<AiPlanDraft>;
-validateAiPlan(value: unknown, category: GoalCategory): AiPlanDraft;
-api.createGoalFromAiPlan(input: GoalInput, proposal: AiPlanDraft): Promise<number>;
+validateAiPlan(value: unknown): AiPlanDraft;
+api.createGoalFromAiPlan(input: Pick<GoalInput, 'title' | 'deadline'>, proposal: AiPlanDraft): Promise<number>;
+pickGoalQuests(goal: Pick<Goal, 'category' | 'breakdown'>, dailyMinutes: number, shift: number,
+  mode?: EnergyMode): PlannedQuest[];
 ```
 
-`requestLocalAiPlan` は `POST {endpoint}/plan` を120秒で中断する。HTTP(S)のルートURLと接続コードが必須。`LocalAiError` はURL不正・コード欠落・接続/時間切れ・HTTPエラー・JSON項目数/文字数違反を示し、画面はメッセージを表示して再生成かテンプレート作成へ誘導する。`stages` は長期・中期・短期・月間・週間の5文（各1〜160文字）。`quests` はカテゴリの既存テンプレートと同じ順序・件数で、タイトル1〜80文字、説明1〜200文字。アプリはAI案を保存前に表示・編集し、明示承認後だけ `createGoalFromAiPlan` を呼ぶ。案は承認前にはDBに保存されず、アプリ再起動で消える。
+`requestLocalAiPlan` は `POST {endpoint}/plan` を120秒で中断する。ローカルIP/`.local` のHTTP(S)ルートURLと接続コードが必須。`LocalAiError` はURL不正・コード欠落・接続/時間切れ・HTTPエラー・JSON項目数/文字数違反を示し、画面はメッセージを表示して再生成へ誘導する。`stages` は長期・中期・短期・月間・週間の5文（各1〜160文字）、`skills` は3〜6件の重複しない名前（各1〜40文字）。`quests` は4〜8件で、各title 1〜80文字・detail 1〜200文字、skillはskillsのどれかに一致。最初のroleはmicro型（start/small/review）。focus型のtitleには「30分間」が必須で、他型に「○分間」は使えない。ミッション名の重複は拒否。アプリはAI案を保存前に表示・編集し、明示承認後だけ `createGoalFromAiPlan` を呼ぶ。案は承認前にはDBに保存されず、アプリ再起動で消える。
 
-`createGoalFromAiPlan` は `createGoal` と同じタイトル・期限検証を行い、案を再検証する。無効なら `LifeBankInputError`、DB失敗は元エラーでreject。承認済みの5文は `breakdown.levels[2..6]`、ミッション文面は `breakdown.questCopy` に保存し、`generatedBy='MacのローカルAI'`。報酬、分数、kind、energy、skill、完了方式は正本 `plans.json` からのみ決まり、AI文面や利用者の編集では変わらない。最初の当日バッチを同一トランザクションで作成し、翌日以降も保存済み文面と既存 `pickQuests` の予算・ローテーション規則を使う。休息モードは従来の休息テンプレートを使う。ログアウト/利用者切替時に旧利用者の案を承認しない。
+`successCriterion` は利用者が達成を判断するための数値・成果物・状態、`reviewAction` は週次で何を確認し未達時にどう調整するかの提案で、各1〜160文字。AI案には `review` role のミッションが最低1件必要。各ミッションのタイトル・説明を既存の `deriveCompletionType` で判定し、role固定の完了方式と矛盾すれば拒否する。画面で両文を編集でき、保存後は `Breakdown.successCriterion?` / `Breakdown.reviewAction?` として表示する。旧目標では両項目が存在しない。[STUDY HACKER の目標設定記事](https://studyhacker.net/how-to-set-a-goal) を参考に、本人は目標と任意の期限を決め、AIは到達の証拠・逆算した段階・最初の小さな一歩・週次の見直しを提案する。動機や価値判断をAIが創作しない。期限なしの場合は日付を創作せず、期限ありの場合も達成保証はしない。
+
+Mac側のOllamaがJSON形式を崩した場合は、同じ入力で温度0の再生成を1回だけ行う。120秒のアプリ側制限内に収まらなければ `LocalAiError` を表示する。ローカルモデルの意味的な正確さや段階順序は機械判定できないため、利用者が承認前に確認する。
+
+`createGoalFromAiPlan` は `createGoal` と同じタイトル・期限検証を行い、案を再検証する。無効なら `LifeBankInputError`、DB失敗は元エラーでreject。承認済みの5文は `breakdown.levels[2..6]`、技能は `breakdown.skills`（前提なし）、ミッションは `breakdown.questTemplates` に保存し、`generatedBy='MacのローカルAI'`。DB必須列の `category` は互換値 `その他` とするが、AIへの入力にも計画・ミッションの選定にも使わない。目標一覧では `AI計画` と表示する。報酬・分数・kind・energy・完了方式は `mobile/src/constants/ai-quest-slots.json` の固定表からのみ決まり、AIが選ぶのはroleと文面・対応スキル・件数・順序。focus roleは30分タイマー必須。最初の当日バッチを同一トランザクションで作成し、翌日以降は保存済みテンプレートと既存の予算・ローテーション規則を使う。休息モードは従来の休息テンプレートを使う。旧AI目標の `questCopy` 形式も引き続き読み取る。ログアウト/利用者切替時に旧利用者の案を承認しない。
 
 実機のHTTP接続はiOS/Androidとネットワーク設定に依存するため端末確認が必要。接続コードはローカルデモ用であり、公開サーバーの認証方式ではない。

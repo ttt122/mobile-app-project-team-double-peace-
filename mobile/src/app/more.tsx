@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState, type ComponentRef } from 'react';
 import { Alert, Keyboard, ScrollView, View } from 'react-native';
 
-import type { Breakdown, Goal, GoalCategory } from '@/data/models';
+import type { Breakdown, Goal } from '@/data/models';
 import { useLifeBank } from '@/features/life-bank/state';
 import { Action, Card, Copy, Field, SectionTitle, styles } from '@/features/life-bank/ui';
 import { emptyDeadline, formatGoalDeadline, GoalDeadline } from '@/life-bank/goal-deadline';
@@ -12,8 +12,8 @@ import { Page } from '@/life-bank/page';
 import { useLifeBank as useInterface } from '@/life-bank/session';
 import { getAuthState } from '@/services/auth';
 import type { LifeBankState } from '@/services/life-bank';
-import { requestLocalAiPlan, type AiPlanDraft } from '@/services/local-ai';
-import { goalCategories } from '@/services/plans';
+import { aiQuestSlots, requestLocalAiPlan, type AiPlanDraft } from '@/services/local-ai';
+import { isIndependentAiGoal } from '@/services/plans';
 
 const statusLabel = { active: '進行中', done: '達成済み', archived: 'アーカイブ' } as const;
 
@@ -49,6 +49,8 @@ function GoalPlan({ goal }: { goal: Goal }) {
       <Copy style={styles.bold}>{goal.title}</Copy>
       <Copy variant="xs" muted>{breakdown.generatedBy === 'MacのローカルAI' ? 'MacのローカルAIで作成' : '分野別テンプレートから自動生成'}</Copy>
       {breakdown.abilityNote ? <Copy variant="sm" muted>現在の能力　{breakdown.abilityNote}</Copy> : null}
+      {breakdown.successCriterion ? <Copy variant="sm">達成の判定基準：{breakdown.successCriterion}</Copy> : null}
+      {breakdown.reviewAction ? <Copy variant="sm">週ごとの振り返り：{breakdown.reviewAction}</Copy> : null}
       {breakdown.levels.map(({ level, label, text }) => (
         <View key={level} style={{ paddingVertical: 5, gap: 2 }}>
           <Copy variant="xs" muted>LEVEL {level} ・ {label}</Copy>
@@ -70,7 +72,6 @@ export default function MoreScreen() {
   const router = useRouter();
   const { goalId, section } = useLocalSearchParams<{ goalId?: string; section?: string }>();
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<GoalCategory>('技術・キャリア');
   const [deadlineParts, setDeadlineParts] = useState(emptyDeadline);
   const deadline = formatGoalDeadline(deadlineParts);
   const [aiUrl, setAiUrl] = useState(process.env.EXPO_PUBLIC_LOCAL_AI_URL || 'http://127.0.0.1:8787');
@@ -108,7 +109,7 @@ export default function MoreScreen() {
     Keyboard.dismiss();
     try {
       const proposal = await requestLocalAiPlan(aiUrl, aiToken, {
-        title: title.trim(), category, deadline: deadline.trim(),
+        title: title.trim(), deadline: deadline.trim(),
         abilityNote: state.profile.abilityNote, dailyMinutes: state.profile.dailyMinutes,
       });
       if (request === aiRequest.current && account === (getAuthState().user?.id ?? null)) {
@@ -127,7 +128,22 @@ export default function MoreScreen() {
       stages: current.stages.map((stage, position) => position === index ? value : stage) }));
   }
 
-  function updateAiQuest(index: number, field: 'title' | 'detail', value: string) {
+  function updateAiGuidance(field: 'successCriterion' | 'reviewAction', value: string) {
+    setAiDraft(current => current && ({ ...current, [field]: value }));
+  }
+
+  function updateAiSkill(index: number, value: string) {
+    setAiDraft(current => {
+      if (!current) return null;
+      const previous = current.skills[index];
+      return { ...current,
+        skills: current.skills.map((skill, position) => position === index ? value : skill),
+        quests: current.quests.map(quest => quest.skill === previous ? { ...quest, skill: value } : quest),
+      };
+    });
+  }
+
+  function updateAiQuest(index: number, field: 'title' | 'detail' | 'skill', value: string) {
     setAiDraft(current => current && ({ ...current,
       quests: current.quests.map((quest, position) => position === index ? { ...quest, [field]: value } : quest) }));
   }
@@ -208,14 +224,9 @@ export default function MoreScreen() {
         }}>
           <SectionTitle>新規目標</SectionTitle>
           <Field label="目標タイトル" placeholder="実現したいことを入力" value={title} onChangeText={value => { setTitle(value); invalidateAiDraft(); }} maxLength={80} />
-          <Copy variant="sm" style={styles.bold}>分野</Copy>
-          <View style={styles.row}>
-            {goalCategories.map((value) => <Action key={value} label={value} compact selected={category === value}
-              tone={category === value ? 'soft' : 'outline'} onPress={() => { setCategory(value); invalidateAiDraft(); }} />)}
-          </View>
           <GoalDeadline value={deadlineParts} onChange={value => { setDeadlineParts(value); invalidateAiDraft(); }} />
-          <SectionTitle>MacのローカルAI（任意）</SectionTitle>
-          <Copy variant="sm" muted>MacでOllamaとAIサーバーを起動し、表示されたURLと接続コードを入力します。AIの案は確認・編集してから保存できます。</Copy>
+          <SectionTitle>MacのローカルAIで計画を作成</SectionTitle>
+          <Copy variant="sm" muted>目標と期限をもとに、達成の判定基準・道筋・小さな行動・振り返り方をAIが考えます。案を確認・編集してから保存できます。</Copy>
           <Field label="MacのAIサーバーURL" value={aiUrl} onChangeText={setAiUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
           <Field label="接続コード" value={aiToken} onChangeText={setAiToken} autoCapitalize="none" autoCorrect={false} secureTextEntry />
           <Action label={aiLoading ? 'AIが計画を作成中…' : 'AIで計画案を作る'} tone="outline"
@@ -224,40 +235,47 @@ export default function MoreScreen() {
           {aiDraft && aiAccount === (getAuthState().user?.id ?? null) && <>
             <Copy variant="sm" style={styles.bold}>AIの計画案を確認してください</Copy>
             <Copy variant="xs" muted>所要時間・報酬・ミッション種別は既存の規則で決まります。</Copy>
+            {editAi ? <Field label="達成の判定基準" value={aiDraft.successCriterion}
+                onChangeText={value => updateAiGuidance('successCriterion', value)} maxLength={160} multiline />
+              : <Copy variant="sm">達成の判定基準：{aiDraft.successCriterion}</Copy>}
+            {editAi ? <Field label="週ごとの振り返り" value={aiDraft.reviewAction}
+                onChangeText={value => updateAiGuidance('reviewAction', value)} maxLength={160} multiline />
+              : <Copy variant="sm">週ごとの振り返り：{aiDraft.reviewAction}</Copy>}
             {aiDraft.stages.map((stage, index) => editAi
               ? <Field key={index} label={['長期目標', '中期目標', '短期目標', '月間目標', '週間目標'][index]}
                   value={stage} onChangeText={value => updateAiStage(index, value)} maxLength={160} multiline />
               : <Copy key={index} variant="sm">{['長期', '中期', '短期', '月間', '週間'][index]}：{stage}</Copy>)}
+            <Copy variant="sm" style={styles.bold}>必要なスキル</Copy>
+            {aiDraft.skills.map((skill, index) => editAi
+              ? <Field key={index} label={`スキル${index + 1}`} value={skill}
+                  onChangeText={value => updateAiSkill(index, value)} maxLength={40} />
+              : <Copy key={index} variant="sm">{index + 1}. {skill}</Copy>)}
+            <Copy variant="sm" style={styles.bold}>提案されたミッション</Copy>
             {aiDraft.quests.map((quest, index) => editAi
               ? <View key={index} style={{ gap: 8 }}>
                   <Field label={`ミッション${index + 1}の名前`} value={quest.title}
                     onChangeText={value => updateAiQuest(index, 'title', value)} maxLength={80} />
                   <Field label={`ミッション${index + 1}の説明`} value={quest.detail}
                     onChangeText={value => updateAiQuest(index, 'detail', value)} maxLength={200} multiline />
+                  <Copy variant="xs" muted>{aiQuestSlots[quest.role].minutes}分 ・ {formatYen(aiQuestSlots[quest.role].reward)}{quest.role === 'focus' ? ' ・ タイマー必須' : ''}</Copy>
+                  <View style={styles.row}>{aiDraft.skills.map(skill =>
+                    <Action key={skill} label={skill} compact selected={quest.skill === skill}
+                      tone={quest.skill === skill ? 'soft' : 'outline'}
+                      onPress={() => updateAiQuest(index, 'skill', skill)} />)}</View>
                 </View>
-              : <Copy key={index} variant="sm">{index + 1}. {quest.title}：{quest.detail}</Copy>)}
+              : <Copy key={index} variant="sm">{index + 1}. {quest.title}（{quest.skill}・{aiQuestSlots[quest.role].minutes}分・{formatYen(aiQuestSlots[quest.role].reward)}{quest.role === 'focus' ? '・タイマー' : ''}）{quest.detail}</Copy>)}
             <View style={styles.row}>
               <Action label={editAi ? '編集を終える' : '案を編集'} tone="outline" onPress={() => setEditAi(value => !value)} />
               <Action label="このAI計画で目標を作成" tone="gold" disabled={busy || aiLoading} onPress={() => {
                 Keyboard.dismiss();
                 if (aiAccount !== (getAuthState().user?.id ?? null)) return;
-                void run(api => api.createGoalFromAiPlan({ title, category, deadline }, aiDraft), id => {
+                void run(api => api.createGoalFromAiPlan({ title, deadline }, aiDraft), id => {
                   setTitle(''); setDeadlineParts(emptyDeadline); invalidateAiDraft(); setEditAi(false); openPlan(id);
                 });
               }} />
               <Action label="案を破棄" tone="outline" onPress={invalidateAiDraft} />
             </View>
           </>}
-          <Copy variant="xs" muted>AIを使わない場合は、従来の分野別テンプレートで作成できます。</Copy>
-          <Action label="目標を作成する" tone="gold" disabled={busy} onPress={() => {
-            Keyboard.dismiss();
-            void run((api) => api.createGoal({ title, category, deadline }), (id) => {
-              setTitle('');
-              setDeadlineParts(emptyDeadline);
-              invalidateAiDraft();
-              openPlan(id);
-            });
-          }} />
         </View>
 
         <Action label={showProfile ? 'プロフィールを閉じる' : 'プロフィール'} tone="outline" onPress={() => setShowProfile(!showProfile)} />
@@ -268,7 +286,7 @@ export default function MoreScreen() {
         {state.goals.map((goal) => (
           <Card key={goal.id}>
             <Copy style={styles.bold}>{goal.title}</Copy>
-            <Copy variant="sm" muted>{goal.category} ・ {statusLabel[goal.status]} ・ {goal.progress.done}/{goal.progress.total} 達成 ・ {balanceVisible ? formatYen(goal.progress.earned) : '••••円'}</Copy>
+            <Copy variant="sm" muted>{isIndependentAiGoal(goal) ? 'AI計画' : goal.category} ・ {statusLabel[goal.status]} ・ {goal.progress.done}/{goal.progress.total} 達成 ・ {balanceVisible ? formatYen(goal.progress.earned) : '••••円'}</Copy>
             <View style={styles.row}>
               <Action label="計画を見る" compact onPress={() => openPlan(goal.id)} />
               {goal.status === 'active'

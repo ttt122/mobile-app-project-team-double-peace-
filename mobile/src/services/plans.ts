@@ -1,7 +1,7 @@
 import source from '../../../life-bank-handoff/samples/plans.json' with { type: 'json' };
 import type { Breakdown, EnergyMode, Goal, GoalCategory, Quest } from '../data/models';
 import { deriveCompletionType } from '../data/completion.ts';
-import type { AiPlanDraft } from './local-ai.ts';
+import { aiQuestSlots, type AiPlanDraft, type AiQuestRole } from './local-ai.ts';
 
 export const goalCategories = [
   '技術・キャリア', '英語・語学', '健康・運動', '学習・資格', '創作・副業', 'その他',
@@ -51,16 +51,53 @@ export function buildBreakdown(title: string, category: GoalCategory, abilityNot
   };
 }
 
-export function buildAiBreakdown(title: string, category: GoalCategory, abilityNote: string, draft: AiPlanDraft): Breakdown {
-  const base = buildBreakdown(title, category, abilityNote);
+export function buildAiBreakdown(title: string, abilityNote: string, draft: AiPlanDraft): Breakdown {
+  const base = buildBreakdown(title, 'その他', abilityNote);
   draft.stages.forEach((text, index) => { base.levels[index + 2].text = text; });
   base.levels[9].text = draft.quests[0].title;
+  base.skills = draft.skills.map((name, order) => ({ name, order, requires: null }));
   base.generatedBy = 'MacのローカルAI';
-  base.questCopy = draft.quests;
+  base.successCriterion = draft.successCriterion;
+  base.reviewAction = draft.reviewAction;
+  base.questTemplates = draft.quests.map(({ role, title, detail, skill }) => ({
+    role, title,
+    detail, skill, minutes: aiQuestSlots[role].minutes, reward: aiQuestSlots[role].reward,
+    kind: aiQuestSlots[role].kind, energy: aiQuestSlots[role].energy,
+    completionType: aiQuestSlots[role].completionType,
+  }));
   return base;
 }
 
-export function readAiQuestCopy(goal: Pick<Goal, 'category' | 'breakdown'>): AiPlanDraft['quests'] | null {
+export function isIndependentAiGoal(goal: Pick<Goal, 'breakdown'>): boolean {
+  try {
+    const value: unknown = JSON.parse(goal.breakdown);
+    return !!value && typeof value === 'object' && 'questTemplates' in value && Array.isArray(value.questTemplates);
+  } catch { return false; }
+}
+
+export function readAiQuestTemplates(goal: Pick<Goal, 'breakdown'>): PlannedQuest[] | null {
+  let value: unknown;
+  try { value = JSON.parse(goal.breakdown); } catch { return null; }
+  if (!value || typeof value !== 'object' || !('questTemplates' in value)) return null;
+  const templates = value.questTemplates;
+  if (!Array.isArray(templates) || templates.length < 4 || templates.length > 8
+    || !templates.every((entry: unknown) => {
+      if (!entry || typeof entry !== 'object' || !('role' in entry)
+        || typeof entry.role !== 'string' || !(entry.role in aiQuestSlots)) return false;
+      const slot = aiQuestSlots[entry.role as AiQuestRole];
+      return 'title' in entry && typeof entry.title === 'string' && !!entry.title.trim()
+        && 'detail' in entry && typeof entry.detail === 'string' && !!entry.detail.trim()
+        && 'skill' in entry && typeof entry.skill === 'string' && !!entry.skill.trim()
+        && 'minutes' in entry && entry.minutes === slot.minutes
+        && 'reward' in entry && entry.reward === slot.reward
+        && 'kind' in entry && entry.kind === slot.kind
+        && 'energy' in entry && entry.energy === slot.energy
+        && 'completionType' in entry && entry.completionType === slot.completionType;
+    })) throw new Error('保存されたAI計画のミッションが不正です。');
+  return templates as PlannedQuest[];
+}
+
+export function readAiQuestCopy(goal: Pick<Goal, 'category' | 'breakdown'>): { title: string; detail: string }[] | null {
   try {
     const value: unknown = JSON.parse(goal.breakdown);
     if (!value || typeof value !== 'object' || !('questCopy' in value)
@@ -74,7 +111,7 @@ export function readAiQuestCopy(goal: Pick<Goal, 'category' | 'breakdown'>): AiP
 
 export function pickQuests(
   category: GoalCategory, dailyMinutes: number, shift: number, mode: EnergyMode = 'normal',
-  copies: AiPlanDraft['quests'] | null = null,
+  copies: { title: string; detail: string }[] | null = null,
 ): PlannedQuest[] {
   if (mode === 'rest') return restTemplates.map(({ title, detail, skill, minutes, reward, kind, energy }) =>
     ({ title, detail, skill, minutes, reward, kind, energy }));
@@ -83,15 +120,31 @@ export function pickQuests(
   const templates: readonly PlannedQuest[] = copies?.length === base.length
     ? base.map((quest, index) => ({ ...quest, ...copies[index],
       completionType: deriveCompletionType(quest.kind, quest.title, quest.detail) })) : base;
-  const pool = templates.filter(({ energy }) => {
+  return pickFromTemplates(templates, dailyMinutes, shift, mode);
+}
+
+export function pickGoalQuests(
+  goal: Pick<Goal, 'category' | 'breakdown'>, dailyMinutes: number, shift: number, mode: EnergyMode = 'normal',
+): PlannedQuest[] {
+  if (mode === 'rest') return pickQuests(goal.category, dailyMinutes, shift, mode);
+  const aiTemplates = readAiQuestTemplates(goal);
+  if (aiTemplates) return pickFromTemplates(aiTemplates, dailyMinutes, shift, mode);
+  return pickQuests(goal.category, dailyMinutes, shift, mode, readAiQuestCopy(goal));
+}
+
+function pickFromTemplates(
+  templates: readonly PlannedQuest[], dailyMinutes: number, shift: number, mode: EnergyMode,
+): PlannedQuest[] {
+  const eligible = templates.filter(({ energy }) => {
     if (mode === 'low') return energy === 'low';
     if (mode === 'high' || mode === 'focus') return energy === 'high' || energy === 'normal';
     return dailyMinutes >= 45 || energy !== 'high';
   });
+  const pool = eligible.length ? eligible : templates;
   const offset = shift % pool.length;
   const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
   const budget = Math.max(10, dailyMinutes);
-  const selected: QuestTemplate[] = [];
+  const selected: PlannedQuest[] = [];
   let remaining = budget;
 
   for (const quest of rotated) {

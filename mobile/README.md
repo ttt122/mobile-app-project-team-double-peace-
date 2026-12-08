@@ -6,13 +6,13 @@
 
 1. MacでOllamaを起動し、`ollama list` で `qwen3.5:9b` があることを確認します。なければ `ollama pull qwen3.5:9b` を実行します。
 2. この `mobile/` フォルダで `npm run local-ai` を実行します。画面に `Phone URL` と `Connection code` が表示されます。Macのスリープを避け、このターミナルを開いておきます。
-3. 別のターミナルで `npx expo start` を実行し、Expo Goでアプリを開きます。iPhone/Android実機とMacは同じ信頼できるWi-Fiに接続します。iPhoneではExpo Goの「ローカルネットワーク」権限を許可します。
-4. アプリの「設定」→「新規目標」でタイトル・分野を入力し、「MacのAIサーバーURL」に `Phone URL`、「接続コード」に `Connection code` を入れます。シミュレーターなら `http://127.0.0.1:8787` を使えます。
+3. 別のターミナルで `npx expo start --go --host lan` を実行し、Expo Goでアプリを開きます。iPhone/Android実機とMacは同じ信頼できるWi-Fiに接続します。iPhoneではExpo Goの「ローカルネットワーク」権限を許可します。
+4. アプリの「設定」→「新規目標」でタイトルと任意の期限を入力し、「MacのAIサーバーURL」に `Phone URL`、「接続コード」に `Connection code` を入れます。分野選択はありません。シミュレーターなら `http://127.0.0.1:8787` を使えます。
 5. 「AIで計画案を作る」→内容を確認・必要なら編集→「このAI計画で目標を作成」。作成後の計画と日々のミッションは端末内に保存され、Macを切っても閲覧・達成できます。新しい案の生成時だけMacが必要です。
 
 接続先の既定値は `EXPO_PUBLIC_LOCAL_AI_URL` で設定できますが、実機では `localhost` を使えません。AIサーバーは接続コードで保護し、Ollama自体はMacの `127.0.0.1:11434` のままにしてください。サーバーは信頼できるローカルネットワークだけで起動し、デモ終了後は停止してください。モデルを変える場合は `LOCAL_AI_MODEL=モデル名 npm run local-ai` を使います。
 
-AIが利用できないときは既存の「目標を作成する」で分野別テンプレートを利用できます。AIに送るのは入力した目標・分野・期限、保存済みの能力メモと利用可能時間、既存の行動テンプレートです。ローカルサーバーはこれらを永続保存しません。
+新規目標はAI案の確認・承認後に保存します。AIに送るのは入力した目標・期限、保存済みの能力メモと利用可能時間です。AIが段階・スキル・4〜8件のミッションを目標ごとに提案し、報酬・所要時間・完了方式は固定の行動スロットから決まります。既存目標とサンプルデータは従来どおり表示できます。ローカルサーバーは入力を永続保存しません。
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
@@ -38,6 +38,10 @@ In the output, you'll find options to open the app in a
 - [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
 
 You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+
+## ローカルAIの計画
+
+AIで新しい目標を作るときは、目標と任意の期限を入力し、Mac上のOllamaが提案する達成の判定基準・5段階の道筋・ミッション・週次の振り返りを確認して保存します。計画案は編集できます。目標設定の考え方は [STUDY HACKER の記事](https://studyhacker.net/how-to-set-a-goal) を参考にしています。AIが期限内の達成を保証するものではありません。
 
 ## Get a fresh project
 

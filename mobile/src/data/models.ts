@@ -31,6 +31,8 @@ export interface Breakdown {
   skills: { name: string; order: number; requires: string | null }[];
   abilityNote: string;
   generatedBy: string;
+  /** AI が提案した文面のみ。時間・報酬・種別は既存テンプレートが正。 */
+  questCopy?: { title: string; detail: string }[];
 }
 
 export type QuestKind = 'normal' | 'micro' | 'start2' | 'health' | 'rest';

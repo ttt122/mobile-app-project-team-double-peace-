@@ -1,5 +1,19 @@
 # Welcome to your Expo app 👋
 
+## LIFE BANK: MacのローカルAIをExpo Goで使う
+
+有料AI APIは使いません。MacにインストールしたOllamaの `qwen3.5:9b` を、Mac上の小さなサーバー経由で呼びます。スマホ内ではモデルを実行しません。
+
+1. MacでOllamaを起動し、`ollama list` で `qwen3.5:9b` があることを確認します。なければ `ollama pull qwen3.5:9b` を実行します。
+2. この `mobile/` フォルダで `npm run local-ai` を実行します。画面に `Phone URL` と `Connection code` が表示されます。Macのスリープを避け、このターミナルを開いておきます。
+3. 別のターミナルで `npx expo start` を実行し、Expo Goでアプリを開きます。iPhone/Android実機とMacは同じ信頼できるWi-Fiに接続します。iPhoneではExpo Goの「ローカルネットワーク」権限を許可します。
+4. アプリの「設定」→「新規目標」でタイトル・分野を入力し、「MacのAIサーバーURL」に `Phone URL`、「接続コード」に `Connection code` を入れます。シミュレーターなら `http://127.0.0.1:8787` を使えます。
+5. 「AIで計画案を作る」→内容を確認・必要なら編集→「このAI計画で目標を作成」。作成後の計画と日々のミッションは端末内に保存され、Macを切っても閲覧・達成できます。新しい案の生成時だけMacが必要です。
+
+接続先の既定値は `EXPO_PUBLIC_LOCAL_AI_URL` で設定できますが、実機では `localhost` を使えません。AIサーバーは接続コードで保護し、Ollama自体はMacの `127.0.0.1:11434` のままにしてください。サーバーは信頼できるローカルネットワークだけで起動し、デモ終了後は停止してください。モデルを変える場合は `LOCAL_AI_MODEL=モデル名 npm run local-ai` を使います。
+
+AIが利用できないときは既存の「目標を作成する」で分野別テンプレートを利用できます。AIに送るのは入力した目標・分野・期限、保存済みの能力メモと利用可能時間、既存の行動テンプレートです。ローカルサーバーはこれらを永続保存しません。
+
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
 ## Get started

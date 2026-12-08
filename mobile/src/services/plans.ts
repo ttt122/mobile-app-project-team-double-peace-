@@ -1,11 +1,14 @@
 import source from '../../../life-bank-handoff/samples/plans.json' with { type: 'json' };
-import type { Breakdown, EnergyMode, GoalCategory, Quest } from '../data/models';
+import type { Breakdown, EnergyMode, Goal, GoalCategory, Quest } from '../data/models';
+import { deriveCompletionType } from '../data/completion.ts';
+import type { AiPlanDraft } from './local-ai.ts';
 
 export const goalCategories = [
   '技術・キャリア', '英語・語学', '健康・運動', '学習・資格', '創作・副業', 'その他',
 ] as const satisfies readonly GoalCategory[];
 
 export type QuestTemplate = Pick<Quest, 'title' | 'detail' | 'skill' | 'minutes' | 'reward' | 'kind' | 'energy'>;
+export type PlannedQuest = QuestTemplate & { completionType?: Quest['completionType'] };
 export type Plan = {
   domains: readonly string[];
   longTerm: string;
@@ -48,13 +51,38 @@ export function buildBreakdown(title: string, category: GoalCategory, abilityNot
   };
 }
 
+export function buildAiBreakdown(title: string, category: GoalCategory, abilityNote: string, draft: AiPlanDraft): Breakdown {
+  const base = buildBreakdown(title, category, abilityNote);
+  draft.stages.forEach((text, index) => { base.levels[index + 2].text = text; });
+  base.levels[9].text = draft.quests[0].title;
+  base.generatedBy = 'MacのローカルAI';
+  base.questCopy = draft.quests;
+  return base;
+}
+
+export function readAiQuestCopy(goal: Pick<Goal, 'category' | 'breakdown'>): AiPlanDraft['quests'] | null {
+  try {
+    const value: unknown = JSON.parse(goal.breakdown);
+    if (!value || typeof value !== 'object' || !('questCopy' in value)
+      || !Array.isArray(value.questCopy) || value.questCopy.length !== getPlan(goal.category).quests.length
+      || !value.questCopy.every((entry: unknown) => entry && typeof entry === 'object'
+        && 'title' in entry && typeof entry.title === 'string' && entry.title.trim()
+        && 'detail' in entry && typeof entry.detail === 'string' && entry.detail.trim())) return null;
+    return value.questCopy;
+  } catch { return null; }
+}
+
 export function pickQuests(
   category: GoalCategory, dailyMinutes: number, shift: number, mode: EnergyMode = 'normal',
-): QuestTemplate[] {
+  copies: AiPlanDraft['quests'] | null = null,
+): PlannedQuest[] {
   if (mode === 'rest') return restTemplates.map(({ title, detail, skill, minutes, reward, kind, energy }) =>
     ({ title, detail, skill, minutes, reward, kind, energy }));
 
-  const templates = getPlan(category).quests;
+  const base = getPlan(category).quests;
+  const templates: readonly PlannedQuest[] = copies?.length === base.length
+    ? base.map((quest, index) => ({ ...quest, ...copies[index],
+      completionType: deriveCompletionType(quest.kind, quest.title, quest.detail) })) : base;
   const pool = templates.filter(({ energy }) => {
     if (mode === 'low') return energy === 'low';
     if (mode === 'high' || mode === 'focus') return energy === 'high' || energy === 'normal';

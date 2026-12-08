@@ -251,7 +251,7 @@
 | T-33 認証復元 | 有効セッションを再起動後に復元。期限切れ・通信失敗・取消・ログアウトを扱い、購読を解除。トークンをログに出さない。 | `auth-session.test.cjs` はモック済み。Google 実接続と Development Build 再起動は未検証。 |
 | T-34 利用者隔離 | guest→A→B→A→guest で目標、台帳、購入履歴、疑似健康、通知・タイマーを混同しない。旧 `life-bank.db` を保持。 | `scope.test.cjs` は一時 DB。画面切替と実端末は未検証。 |
 | T-35 時間型の完了 | 1秒前は拒否、必要な有効時間ちょうど・以後は1回入金。直接 `completeQuest` は `timer-required`。停止中は加算なし。取消・古い ID・再試行・2分派生120秒を検査。 | `timer-mandatory.test.cjs` で注入時計。iOS/Android 背景復帰と確認ダイアログは未検証。 |
-| T-36 はじめの一歩 | 最短で実行可能なミッションを安定選定。done/skipped/非 active 目標/ロック/旧日付は除外。タイマー稼働中はその行に戻し、空なら次の操作を返す。 | `first-step.test.cjs` はサービス済み。ホーム画面表示は未検証。 |
+| T-36 はじめの一歩 | 最短で実行可能なミッションを安定選定。done/skipped/非 active 目標/ロック/旧日付は除外。タイマー稼働中はその行に戻し、空なら次の操作を返す。 | `first-step.test.cjs` はサービス済み。推薦はミッション画面の1行に表示し、iOSシミュレーターで配置を確認。Android実機での操作は未検証。 |
 | T-37 Store 一時停止 | `buyItem` は `store-disabled`、新規 `purchases`・台帳支出は0。過去の購入・支出・残高は不変。Store 画面入口がない。 | `phase4.test.cjs` の退役試験済み。画面撤去は未検証。 |
 | T-38 ランキング撤去 | 新規公開・読込は `ranking-retired`。既掲載データは自動削除しない。画面・メニュー入口がない。 | `ranking-retirement.test.cjs` はサービス済み。リモート適用状態と画面は未検証。 |
 | T-39 reset 競合 | 途中失敗は6表を巻き戻し、認証/他領域は保持。健康報酬と reset が並行でも残高・取引が一致。取消時はサービスを呼ばない。 | `phase6.test.cjs`、`integrity.test.cjs`。画面の取消導線は未検証。 |

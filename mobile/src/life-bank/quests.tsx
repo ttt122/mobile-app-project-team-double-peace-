@@ -15,8 +15,8 @@ const statusLabels: Record<Quest['status'], string> = {
   todo: '未着手', active: '進行中', done: '達成済み', skipped: 'スキップ',
 };
 
-export function QuestList({ quests, onSelect, embedded = false }: {
-  quests: Quest[]; onSelect: (quest: Quest) => void; embedded?: boolean;
+export function QuestList({ quests, onSelect, embedded = false, featuredId }: {
+  quests: Quest[]; onSelect: (quest: Quest) => void; embedded?: boolean; featuredId?: number;
 }) {
   const timer = useMissionTimer();
   const activeId = timer.activeMission?.completionType === 'instant' && timer.snapshot?.questId !== timer.originId
@@ -25,20 +25,29 @@ export function QuestList({ quests, onSelect, embedded = false }: {
     <View style={embedded ? undefined : styles.list}>
       {quests.map((quest, index) => {
         const done = quest.status === 'done';
+        const featured = quest.id === featuredId;
         const progress = !done && quest.completionType === 'duration' && quest.id === activeId
           ? timer.snapshot : null;
         return (
-          <Press key={quest.id} style={[styles.row, (embedded || index > 0) && styles.divider]} onPress={() => onSelect(quest)}
-            accessibilityLabel={`${quest.title}、${quest.minutes}分、${formatYen(quest.reward)}、${progress
+          <Press key={quest.id} style={[styles.row, featured && styles.featuredRow, (embedded || index > 0) && styles.divider]} onPress={() => onSelect(quest)}
+            accessibilityLabel={`${featured ? 'はじめの一歩、' : ''}${quest.title}、${quest.minutes}分、${formatYen(quest.reward)}、${progress
               ? `${progress.status === 'paused' ? '一時停止中' : progress.canComplete ? '達成できます' : '進行中'}、経過${progress.elapsedSeconds}秒、残り${progress.remainingSeconds}秒`
               : statusLabels[quest.status]}`}>
-            <View style={[styles.questIcon, done && styles.questDone]}>
-              <Icon name={done ? 'check' : 'quests'} color={done ? palette.success : palette.goldInk} size={19} />
+            <View style={[styles.questIcon, done && styles.questDone, featured && styles.featuredIcon]}>
+              <Icon name={done ? 'check' : quest.completionType === 'duration' ? 'clock'
+                : quest.completionType === 'distance' ? 'run' : 'quests'}
+                color={done ? palette.success : palette.goldInk} size={20} />
             </View>
             <View style={styles.copy}>
-              <Text style={typography.strong}>{quest.title}</Text>
+              {featured && <View style={styles.featuredLabel}>
+                <Icon name="star" size={13} color={palette.goldInk} />
+                <Text style={styles.featuredText}>はじめの一歩</Text>
+              </View>}
+              <Text style={styles.questTitle}>{quest.title}</Text>
               {progress ? <TimerProgressText timer={progress} /> :
-                <Text style={typography.small}>{quest.completionType === 'distance' ? `${quest.targetKm} km` : `${quest.minutes}分`}{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>}
+                <Text style={typography.small}>{quest.completionType === 'distance' ? `距離 ${quest.targetKm} km`
+                  : quest.completionType === 'duration' ? `${quest.minutes}分タイマー` : `目安 ${quest.minutes}分`}
+                  {quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>}
             </View>
             <Text style={[typography.number, styles.reward]}>+{amountNumber.format(quest.reward)}<Text style={styles.unit}>{yenUnit}</Text></Text>
             <Icon name="chevron" size={14} color={palette.goldInk} />
@@ -111,7 +120,7 @@ export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
                 <Text style={typography.muted}>達成を記録しています…</Text>
               </View>
             ) : demo || instant ? <SwipeConfirm onConfirm={confirm} disabled={busy} /> : distance ? (
-              <Action label="疑似ヘルスケアを開く" kind="primary" disabled={busy} onPress={onHealth} />
+              <Action label="走行距離を入力する" kind="primary" disabled={busy} onPress={onHealth} />
             ) : (
               <MissionTimerPanel mission={quest} onAwarded={amount => { setConfirmed(amount); onAwarded(amount); }} />
             )}
@@ -135,11 +144,16 @@ export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
 
 const styles = StyleSheet.create({
   list: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: corner.panel, overflow: 'hidden' },
-  row: { minHeight: 68, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(2), borderRadius: 0 },
+  row: { minHeight: 76, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(3), borderRadius: 0 },
+  featuredRow: { backgroundColor: '#fbf7e9' },
   divider: { borderTopWidth: 1, borderColor: palette.line },
-  questIcon: { width: 36, height: 36, borderRadius: corner.control, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.goldSoft },
+  questIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.goldSoft },
   questDone: { backgroundColor: palette.successSoft },
-  copy: { flex: 1, gap: 2 },
+  featuredIcon: { backgroundColor: palette.surface },
+  featuredLabel: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  featuredText: { ...typography.small, color: palette.goldInk, fontWeight: '700' },
+  questTitle: { ...typography.strong, fontSize: 15, lineHeight: 21 },
+  copy: { flex: 1, gap: 3 },
   reward: { color: palette.goldInk, fontWeight: '700', fontSize: 14, flexShrink: 1, textAlign: 'right' },
   unit: { ...typography.small, fontWeight: '600' },
   sheetScroll: { flexGrow: 0 },

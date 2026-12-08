@@ -2,22 +2,21 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
-import type { EnergyMode } from '@/data/models';
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Card, Field, Action as Choice, styles as form } from '@/features/life-bank/ui';
 import { HealthPanel } from '@/life-bank/health-panel';
-import { MissionTimerShortcut, TimerProgressText, useMissionTimer } from '@/life-bank/mission-timer';
+import { Icon } from '@/life-bank/icons';
+import { TimerProgressText, useMissionTimer } from '@/life-bank/mission-timer';
 import { Action, Ring, type ToastMessage } from '@/life-bank/interactions';
 import { formatYen, type Overview } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestDetails, QuestList } from '@/life-bank/quests';
 import { useLifeBank } from '@/life-bank/session';
+import { useServiceQuery } from '@/life-bank/use-service-query';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
+import type { LifeBankService } from '@/services/life-bank';
 
-const energyModes: readonly { id: EnergyMode; label: string }[] = [
-  { id: 'low', label: '軽め' }, { id: 'normal', label: '標準' }, { id: 'high', label: 'しっかり' },
-  { id: 'focus', label: '集中' }, { id: 'rest', label: '休息' },
-];
+const loadFirstStep = (api: LifeBankService) => api.getFirstStep();
 
 export default function QuestsScreen() {
   const { overview, demo } = useLifeBank();
@@ -32,6 +31,12 @@ export default function QuestsScreen() {
   const pending = quests.filter(quest => quest.status === 'todo' || quest.status === 'active');
   const completed = quests.filter(quest => quest.status === 'done');
   const skipped = quests.filter(quest => quest.status === 'skipped');
+  const visibleGoals = overview?.goals.filter(goal => goal.status !== 'archived') ?? [];
+  const firstStepQuery = useServiceQuery(loadFirstStep, !demo);
+  const firstStep = firstStepQuery.status === 'ready' ? firstStepQuery.value : null;
+  const recommendedId = firstStep?.kind === 'mission' ? firstStep.mission.id : undefined;
+  const featured = demo ? pending[0] : pending.find(quest => quest.id === recommendedId);
+  const orderedPending = featured ? [featured, ...pending.filter(quest => quest.id !== featured.id)] : pending;
   const healthOpen = !demo && !!state && (showHealth || healthParam === '1');
   const selectedId = selected ?? Number(questParam);
   const current = healthOpen ? undefined : quests.find(quest => quest.id === selectedId) ??
@@ -56,33 +61,39 @@ export default function QuestsScreen() {
           <View style={styles.copy}>
             <Text style={typography.section}>今日の進捗</Text>
             <Text style={typography.muted}>{completed.length}件 達成・{pending.length}件 残り</Text>
+            <Text style={styles.encouragement}>{completed.length > 0
+              ? pending.length > 0 ? 'いい調子。次の一歩も進めよう。' : '今日の分をやりきりました！'
+              : 'まずはひとつ、できることから。'}</Text>
           </View>
           <Ring total={pending.length + completed.length} count={completed.length} size={68} />
         </View>
-        <View style={styles.timer}><MissionTimerShortcut /></View>
-        {activeMissingFromToday && timer.snapshot && <View style={styles.activeTimer}>
-          <Text style={typography.strong}>{timer.title}</Text>
-          <TimerProgressText timer={timer.snapshot} />
-          <Action label="進行中のミッションを開く" kind="primary" onPress={() => {
-            if (timer.activeMission && activeId !== undefined) setSelected(activeId);
-            else timer.open();
-          }} />
-        </View>}
-        {!demo && state && <Action label="疑似ヘルスケア" onPress={() => { closeDetails(); setShowHealth(true); }} />}
-        {!demo && state && <View style={styles.section}>
-          <SectionHeader title="エネルギーモード" />
-          <Text style={typography.small}>次に追加するミッションに反映します。</Text>
-          <View style={form.row}>
-            {energyModes.map(mode => <Choice key={mode.id} label={mode.label} compact disabled={busy}
-              selected={state.energyMode === mode.id} tone={state.energyMode === mode.id ? 'soft' : 'outline'}
-              onPress={() => { void run(api => api.setEnergyMode(mode.id)); }} />)}
-          </View>
-        </View>}
-        {quests.length === 0 && <Empty title="今日のミッションはありません" icon="quests" />}
-        {pending.length > 0 && <View style={styles.section}>
+        <View style={styles.section}>
           <SectionHeader title="取り組むミッション" />
-          <QuestList quests={pending} onSelect={quest => setSelected(quest.id)} />
-        </View>}
+          {activeMissingFromToday && timer.snapshot && <View style={styles.activeTimer}>
+            <View style={styles.activeHeading}>
+              <Icon name="clock" size={18} color={palette.goldInk} />
+              <Text style={styles.activeLabel}>はじめの一歩 ・ 続きから</Text>
+            </View>
+            <Text style={typography.strong}>{timer.title}</Text>
+            <TimerProgressText timer={timer.snapshot} />
+            <Action label="進行中のミッションを開く" kind="primary" onPress={() => {
+              if (timer.activeMission && activeId !== undefined) setSelected(activeId);
+              else timer.open();
+            }} />
+          </View>}
+          {orderedPending.length > 0
+            ? <QuestList quests={orderedPending} featuredId={featured?.id} onSelect={quest => setSelected(quest.id)} />
+            : !activeMissingFromToday && (completed.length > 0
+              ? <Empty title="今日のミッションは達成済みです" description="おつかれさま！次のミッションも追加できます。" icon="check" />
+              : <Empty title="取り組むミッションがありません" description="目標を作ると、ここに今日のミッションが並びます。" icon="quests">
+                  {!demo && <Action label={overview?.goals.some(goal => goal.status === 'active') ? 'ミッションを追加' : '目標を作る'}
+                    kind="primary" disabled={busy} onPress={() => {
+                      if (overview?.goals.some(goal => goal.status === 'active')) void run(api => api.addTasks());
+                      else router.navigate('/more?section=new-goal');
+                    }} />}
+                </Empty>)}
+          {firstStepQuery.status === 'error' && !demo && <Action label="おすすめを再読み込み" onPress={firstStepQuery.retry} />}
+        </View>
         {completed.length > 0 && <View style={styles.section}>
           <SectionHeader title="達成済み" />
           <QuestList quests={completed} onSelect={quest => setSelected(quest.id)} />
@@ -91,9 +102,28 @@ export default function QuestsScreen() {
           <SectionHeader title="スキップ済み" />
           <QuestList quests={skipped} onSelect={quest => setSelected(quest.id)} />
         </View>}
+        {visibleGoals.length > 0 && <View style={styles.section}>
+          <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />
+          <View style={styles.goals}>
+            {visibleGoals.map(goal => (
+              <View key={goal.id} style={styles.goalRow}>
+                <View style={styles.goalCopy}>
+                  <Text style={typography.strong}>{goal.title}</Text>
+                  <Text style={typography.small}>累計 {goal.progress.done}/{goal.progress.total} 件達成</Text>
+                  <View accessible accessibilityRole="progressbar" accessibilityLabel={`${goal.title}の進捗`}
+                    accessibilityValue={{ text: `${goal.progress.total}件中${goal.progress.done}件を達成` }} style={styles.goalTrack}>
+                    <View style={[styles.goalFill, { width: `${Math.max(0, Math.min(100, goal.progress.percent))}%` }]} />
+                  </View>
+                </View>
+                <Text style={styles.goalPercent}>{Math.max(0, Math.min(100, goal.progress.percent))}%</Text>
+              </View>
+            ))}
+          </View>
+        </View>}
         {!demo && overview && <View style={styles.section}>
-          <Action label="ミッションを追加" kind="primary" disabled={busy || !overview.goals.some(goal => goal.status === 'active')}
-            onPress={() => { void run(api => api.addTasks()); }} />
+          {overview.goals.some(goal => goal.status === 'active') && (pending.length > 0 || completed.length > 0 || activeMissingFromToday) &&
+            <Action label="ミッションを追加" kind="primary" disabled={busy}
+              onPress={() => { void run(api => api.addTasks()); }} />}
           <Action label={showForm ? 'カスタムミッションを閉じる' : 'カスタムミッションを追加'} onPress={() => setShowForm(!showForm)} />
           {showForm && <CustomQuestForm goals={overview.goals} onSuccess={() => setShowForm(false)} />}
         </View>}
@@ -138,10 +168,20 @@ function CustomQuestForm({ goals, onSuccess }: { goals: Overview['goals']; onSuc
 
 const styles = StyleSheet.create({
   activeTimer: { gap: gap(2), padding: gap(4), borderWidth: 1, borderColor: palette.goldLine,
-    backgroundColor: palette.surface, borderRadius: corner.panel },
-  timer: { flexDirection: 'row', backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.goldLine, borderRadius: corner.control, overflow: 'hidden' },
-  section: { gap: gap(2) },
-  summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: palette.surface, borderWidth: 1,
-    borderColor: palette.line, borderRadius: corner.panel, padding: gap(4) },
+    backgroundColor: palette.goldSoft, borderRadius: corner.panel },
+  activeHeading: { flexDirection: 'row', alignItems: 'center', gap: gap(2) },
+  activeLabel: { ...typography.small, color: palette.goldInk, fontWeight: '700' },
+  section: { gap: gap(3) },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: '#fffdf6', borderWidth: 1,
+    borderColor: palette.goldLine, borderRadius: corner.panel, padding: gap(4) },
   copy: { flex: 1, gap: gap(1) },
+  encouragement: { ...typography.small, color: palette.goldInk, marginTop: gap(1) },
+  goals: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1,
+    borderRadius: corner.panel, paddingHorizontal: gap(4) },
+  goalRow: { flexDirection: 'row', alignItems: 'center', gap: gap(3), paddingVertical: gap(4),
+    borderBottomWidth: 1, borderBottomColor: palette.line },
+  goalCopy: { flex: 1, gap: gap(1) },
+  goalTrack: { height: 6, backgroundColor: palette.background, borderRadius: 3, overflow: 'hidden', marginTop: gap(1) },
+  goalFill: { height: '100%', backgroundColor: palette.gold, borderRadius: 3 },
+  goalPercent: { ...typography.strong, color: palette.goldInk, fontVariant: ['tabular-nums'] },
 });

@@ -7,7 +7,8 @@ import { createRepositories } from '../data/repositories.ts';
 import { getBankSummary } from './bank.ts';
 import { dateIndex, localDate } from './date.ts';
 import { reachedHealthQuests } from './health.ts';
-import { buildBreakdown, nextAction, pickQuests, resolveCategory } from './plans.ts';
+import { buildAiBreakdown, buildBreakdown, nextAction, pickQuests, readAiQuestCopy, resolveCategory } from './plans.ts';
+import { validateAiPlan, type AiPlanDraft } from './local-ai.ts';
 import { getGoalSkills } from './skills.ts';
 
 type Repositories = ReturnType<typeof createRepositories>;
@@ -111,10 +112,10 @@ function validDeadline(value: string): boolean {
 }
 
 async function addBatch(
-  repo: Repositories, goal: Pick<Goal, 'id' | 'category'>, dailyMinutes: number,
+  repo: Repositories, goal: Pick<Goal, 'id' | 'category' | 'breakdown'>, dailyMinutes: number,
   date: string, timestamp: number, offset: number, mode: EnergyMode,
 ) {
-  const templates = pickQuests(goal.category, dailyMinutes, dateIndex(date) + offset, mode);
+  const templates = pickQuests(goal.category, dailyMinutes, dateIndex(date) + offset, mode, readAiQuestCopy(goal));
   for (const template of templates) {
     await repo.quests.create({ ...template, goalId: goal.id, questDate: date, createdAt: timestamp });
   }
@@ -362,10 +363,28 @@ export function createLifeBankService(
       const profile = (await repo.profile.get()) ?? defaultProfile;
       const breakdown = buildBreakdown(title, category, profile.abilityNote);
       const createdAt = now.getTime();
+      const serialized = JSON.stringify(breakdown);
       const { lastInsertRowId: id } = await repo.goals.create({
-        title, category, deadline, breakdown: JSON.stringify(breakdown), createdAt,
+        title, category, deadline, breakdown: serialized, createdAt,
       });
-      await addBatch(repo, { id, category }, profile.dailyMinutes, localDate(now), createdAt, 0, energyMode);
+      await addBatch(repo, { id, category, breakdown: serialized }, profile.dailyMinutes, localDate(now), createdAt, 0, energyMode);
+      return id;
+    }),
+
+    createGoalFromAiPlan: (input: GoalInput, proposal: AiPlanDraft) => transact(async (repo, now) => {
+      const title = input.title.trim();
+      if (!title || title.length > 80) throw new LifeBankInputError('目標タイトルを1〜80文字で入力してください。');
+      const deadline = input.deadline.trim();
+      if (!validDeadline(deadline)) throw new LifeBankInputError('期限は実在する日付を YYYY-MM-DD の形式で入力してください。');
+      const category = resolveCategory(input.category);
+      let draft: AiPlanDraft;
+      try { draft = validateAiPlan(proposal, category); }
+      catch { throw new LifeBankInputError('AIの計画案を確認してから保存してください。'); }
+      const profile = (await repo.profile.get()) ?? defaultProfile;
+      const breakdown = JSON.stringify(buildAiBreakdown(title, category, profile.abilityNote, draft));
+      const createdAt = now.getTime();
+      const { lastInsertRowId: id } = await repo.goals.create({ title, category, deadline, breakdown, createdAt });
+      await addBatch(repo, { id, category, breakdown }, profile.dailyMinutes, localDate(now), createdAt, 0, energyMode);
       return id;
     }),
 
@@ -383,12 +402,13 @@ export function createLifeBankService(
         dailyMinutes: sample.profile.daily_minutes,
       };
       const category = resolveCategory(sample.goal.category);
+      const breakdown = JSON.stringify(buildBreakdown(sample.goal.title, category, profile.abilityNote));
       const { lastInsertRowId: id } = await repo.goals.create({
         title: sample.goal.title, category, deadline: sample.goal.deadline,
-        breakdown: JSON.stringify(buildBreakdown(sample.goal.title, category, profile.abilityNote)),
+        breakdown,
         createdAt: now.getTime(),
       });
-      await addBatch(repo, { id, category }, profile.dailyMinutes, localDate(now), now.getTime(), 0, 'normal');
+      await addBatch(repo, { id, category, breakdown }, profile.dailyMinutes, localDate(now), now.getTime(), 0, 'normal');
       return { created: true };
     }),
 

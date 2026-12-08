@@ -5,7 +5,9 @@ import { deriveCompletionType } from './completion.ts';
 
 type QueryConnection = Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>;
 type NewTransaction = Omit<WalletTransaction, 'id' | 'category'> & { category?: string };
-type NewQuest = Omit<Quest, 'id' | 'status' | 'completedAt' | 'targetKm' | 'completionType'> & { targetKm?: number | null };
+type NewQuest = Omit<Quest, 'id' | 'status' | 'completedAt' | 'targetKm' | 'completionType'> & {
+  targetKm?: number | null; completionType?: Quest['completionType'];
+};
 const questColumns = `id, goal_id AS goalId, title, detail, skill, minutes, reward, kind, energy,
   completion_type AS completionType, target_km AS targetKm, status, quest_date AS questDate,
   created_at AS createdAt, completed_at AS completedAt`;
@@ -57,12 +59,12 @@ export function createRepositories(db: QueryConnection) {
       findTwoMinute: (title: string) => db.getFirstAsync<Quest>(
         `SELECT ${questColumns} FROM quests WHERE kind = 'start2' AND title = ? ORDER BY id LIMIT 1`, title,
       ),
-      create: ({ goalId, title, detail, skill, minutes, reward, kind, energy, targetKm = null, questDate, createdAt }: NewQuest) =>
+      create: ({ goalId, title, detail, skill, minutes, reward, kind, energy, targetKm = null, completionType, questDate, createdAt }: NewQuest) =>
         db.runAsync(
           `INSERT INTO quests (goal_id, title, detail, skill, minutes, reward, kind, energy, completion_type, target_km, quest_date, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           goalId, title, detail, skill, minutes, reward, kind, energy,
-          deriveCompletionType(kind, title, detail), targetKm, questDate, createdAt,
+          completionType ?? deriveCompletionType(kind, title, detail), targetKm, questDate, createdAt,
         ),
       setStatus: (id: number, status: QuestStatus, completedAt: number | null = null) =>
         db.runAsync('UPDATE quests SET status = ?, completed_at = ? WHERE id = ?', status, completedAt, id),

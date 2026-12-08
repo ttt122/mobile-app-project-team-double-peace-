@@ -11,6 +11,7 @@ import { Page } from '@/life-bank/page';
 import { useLifeBank as useInterface } from '@/life-bank/session';
 import { getAuthState } from '@/services/auth';
 import type { LifeBankState } from '@/services/life-bank';
+import { requestLocalAiPlan, type AiPlanDraft } from '@/services/local-ai';
 import { goalCategories } from '@/services/plans';
 
 const statusLabel = { active: '進行中', done: '達成済み', archived: 'アーカイブ' } as const;
@@ -45,7 +46,7 @@ function GoalPlan({ goal }: { goal: Goal }) {
     <Card>
       <SectionTitle>目標の10段階分解</SectionTitle>
       <Copy style={styles.bold}>{goal.title}</Copy>
-      <Copy variant="xs" muted>分野別テンプレートから自動生成</Copy>
+      <Copy variant="xs" muted>{breakdown.generatedBy === 'MacのローカルAI' ? 'MacのローカルAIで作成' : '分野別テンプレートから自動生成'}</Copy>
       {breakdown.abilityNote ? <Copy variant="sm" muted>現在の能力　{breakdown.abilityNote}</Copy> : null}
       {breakdown.levels.map(({ level, label, text }) => (
         <View key={level} style={{ paddingVertical: 5, gap: 2 }}>
@@ -70,6 +71,14 @@ export default function MoreScreen() {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<GoalCategory>('技術・キャリア');
   const [deadline, setDeadline] = useState('');
+  const [aiUrl, setAiUrl] = useState(process.env.EXPO_PUBLIC_LOCAL_AI_URL || 'http://127.0.0.1:8787');
+  const [aiToken, setAiToken] = useState('');
+  const [aiDraft, setAiDraft] = useState<AiPlanDraft | null>(null);
+  const [aiAccount, setAiAccount] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [editAi, setEditAi] = useState(false);
+  const aiRequest = useRef(0);
   const [showProfile, setShowProfile] = useState(false);
   const [notice, setNotice] = useState<ToastMessage | null>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -78,6 +87,47 @@ export default function MoreScreen() {
   function openPlan(id: number) {
     router.setParams({ goalId: String(id) });
     scroll.current?.scrollTo({ y: 0, animated: !reducedMotion });
+  }
+
+  function invalidateAiDraft() {
+    aiRequest.current += 1;
+    setAiDraft(null);
+    setAiAccount(null);
+    setAiError('');
+  }
+
+  async function generateAiDraft() {
+    if (!state || aiLoading || busy) return;
+    const request = ++aiRequest.current;
+    const account = getAuthState().user?.id ?? null;
+    setAiLoading(true);
+    setAiDraft(null);
+    setAiError('');
+    Keyboard.dismiss();
+    try {
+      const proposal = await requestLocalAiPlan(aiUrl, aiToken, {
+        title: title.trim(), category, deadline: deadline.trim(),
+        abilityNote: state.profile.abilityNote, dailyMinutes: state.profile.dailyMinutes,
+      });
+      if (request === aiRequest.current && account === (getAuthState().user?.id ?? null)) {
+        setAiDraft(proposal);
+        setAiAccount(account);
+      }
+    } catch (error) {
+      if (request === aiRequest.current) setAiError(error instanceof Error ? error.message : 'AIの生成に失敗しました。');
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function updateAiStage(index: number, value: string) {
+    setAiDraft(current => current && ({ ...current,
+      stages: current.stages.map((stage, position) => position === index ? value : stage) }));
+  }
+
+  function updateAiQuest(index: number, field: 'title' | 'detail', value: string) {
+    setAiDraft(current => current && ({ ...current,
+      quests: current.quests.map((quest, position) => position === index ? { ...quest, [field]: value } : quest) }));
   }
 
   function confirmDelete(goal: Goal) {
@@ -150,18 +200,54 @@ export default function MoreScreen() {
         )}
         <Card>
           <SectionTitle>新規目標</SectionTitle>
-          <Field label="目標タイトル" placeholder="実現したいことを入力" value={title} onChangeText={setTitle} maxLength={80} />
+          <Field label="目標タイトル" placeholder="実現したいことを入力" value={title} onChangeText={value => { setTitle(value); invalidateAiDraft(); }} maxLength={80} />
           <Copy variant="sm" style={styles.bold}>分野</Copy>
           <View style={styles.row}>
             {goalCategories.map((value) => <Action key={value} label={value} compact selected={category === value}
-              tone={category === value ? 'soft' : 'outline'} onPress={() => setCategory(value)} />)}
+              tone={category === value ? 'soft' : 'outline'} onPress={() => { setCategory(value); invalidateAiDraft(); }} />)}
           </View>
-          <Field label="期限（任意）" placeholder="YYYY-MM-DD" value={deadline} onChangeText={setDeadline} autoCapitalize="none" maxLength={10} />
+          <Field label="期限（任意）" placeholder="YYYY-MM-DD" value={deadline} onChangeText={value => { setDeadline(value); invalidateAiDraft(); }} autoCapitalize="none" maxLength={10} />
+          <SectionTitle>MacのローカルAI（任意）</SectionTitle>
+          <Copy variant="sm" muted>MacでOllamaとAIサーバーを起動し、表示されたURLと接続コードを入力します。AIの案は確認・編集してから保存できます。</Copy>
+          <Field label="MacのAIサーバーURL" value={aiUrl} onChangeText={setAiUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+          <Field label="接続コード" value={aiToken} onChangeText={setAiToken} autoCapitalize="none" autoCorrect={false} secureTextEntry />
+          <Action label={aiLoading ? 'AIが計画を作成中…' : 'AIで計画案を作る'} tone="outline"
+            disabled={busy || aiLoading || !title.trim()} onPress={() => { void generateAiDraft(); }} />
+          {!!aiError && <Copy variant="sm" style={{ color: '#a33636' }}>{aiError}</Copy>}
+          {aiDraft && aiAccount === (getAuthState().user?.id ?? null) && <>
+            <Copy variant="sm" style={styles.bold}>AIの計画案を確認してください</Copy>
+            <Copy variant="xs" muted>所要時間・報酬・ミッション種別は既存の規則で決まります。</Copy>
+            {aiDraft.stages.map((stage, index) => editAi
+              ? <Field key={index} label={['長期目標', '中期目標', '短期目標', '月間目標', '週間目標'][index]}
+                  value={stage} onChangeText={value => updateAiStage(index, value)} maxLength={160} multiline />
+              : <Copy key={index} variant="sm">{['長期', '中期', '短期', '月間', '週間'][index]}：{stage}</Copy>)}
+            {aiDraft.quests.map((quest, index) => editAi
+              ? <View key={index} style={{ gap: 8 }}>
+                  <Field label={`ミッション${index + 1}の名前`} value={quest.title}
+                    onChangeText={value => updateAiQuest(index, 'title', value)} maxLength={80} />
+                  <Field label={`ミッション${index + 1}の説明`} value={quest.detail}
+                    onChangeText={value => updateAiQuest(index, 'detail', value)} maxLength={200} multiline />
+                </View>
+              : <Copy key={index} variant="sm">{index + 1}. {quest.title}：{quest.detail}</Copy>)}
+            <View style={styles.row}>
+              <Action label={editAi ? '編集を終える' : '案を編集'} tone="outline" onPress={() => setEditAi(value => !value)} />
+              <Action label="このAI計画で目標を作成" tone="gold" disabled={busy || aiLoading} onPress={() => {
+                Keyboard.dismiss();
+                if (aiAccount !== (getAuthState().user?.id ?? null)) return;
+                void run(api => api.createGoalFromAiPlan({ title, category, deadline }, aiDraft), id => {
+                  setTitle(''); setDeadline(''); setAiDraft(null); setEditAi(false); openPlan(id);
+                });
+              }} />
+              <Action label="案を破棄" tone="outline" onPress={invalidateAiDraft} />
+            </View>
+          </>}
+          <Copy variant="xs" muted>AIを使わない場合は、従来の分野別テンプレートで作成できます。</Copy>
           <Action label="目標を作成する" tone="gold" disabled={busy} onPress={() => {
             Keyboard.dismiss();
             void run((api) => api.createGoal({ title, category, deadline }), (id) => {
               setTitle('');
               setDeadline('');
+              invalidateAiDraft();
               openPlan(id);
             });
           }} />

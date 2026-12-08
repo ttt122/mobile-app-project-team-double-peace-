@@ -505,3 +505,22 @@ const empty = await api.load();
 6. `getBankSummary()`、`getGoalSkills()`、`getHealthSim()`、`simulateHealth()`、`setEnergyMode()` と入金 `Deposit` は既存 §2・§8・§10 の契約を使用。疑似健康の複数 `deposits` を欠落させない。ゲストのこれら SQLite 機能は Expo Go 対応。Google OAuth は現行 Development Build、実機接続は未検証。
 
 内部 TypeScript 名 `Quest`、表 `quests`、経路 `/quests`、公開関数 `createQuest` / `completeQuest`、参照キー `quest:{id}:complete` は互換性のため維持する。利用者向け表記は B が「ミッション」に置換する。内部リポジトリ `clearAll()` は `resetDemo` の排他トランザクション内専用、`createAuthController(getClient)` は `auth.ts` の状態制御と Node モックテスト用で画面から呼ばない。
+
+## 16. MacローカルAIの任意デモ経路（2026-12-08）
+
+有料APIを使わず、`mobile/scripts/local-ai-server.cjs`（`npm run local-ai`）が同じMacのOllama `127.0.0.1:11434` にだけ問い合わせる。Expo Goからは同一LANのMacの `Phone URL` と起動時に表示される `Connection code` を使う。既存の `createGoal` とテンプレート経路はそのまま有効。ネットワークが必要なのは案の生成時だけで、保存後の日次ミッション生成は端末内で実行する。
+
+```ts
+type AiPlanRequest = { title: string; category: GoalCategory; abilityNote: string;
+  dailyMinutes: number; deadline: string };
+type AiPlanDraft = { stages: string[]; quests: { title: string; detail: string }[] };
+requestLocalAiPlan(endpoint: string, token: string, input: AiPlanRequest): Promise<AiPlanDraft>;
+validateAiPlan(value: unknown, category: GoalCategory): AiPlanDraft;
+api.createGoalFromAiPlan(input: GoalInput, proposal: AiPlanDraft): Promise<number>;
+```
+
+`requestLocalAiPlan` は `POST {endpoint}/plan` を120秒で中断する。HTTP(S)のルートURLと接続コードが必須。`LocalAiError` はURL不正・コード欠落・接続/時間切れ・HTTPエラー・JSON項目数/文字数違反を示し、画面はメッセージを表示して再生成かテンプレート作成へ誘導する。`stages` は長期・中期・短期・月間・週間の5文（各1〜160文字）。`quests` はカテゴリの既存テンプレートと同じ順序・件数で、タイトル1〜80文字、説明1〜200文字。アプリはAI案を保存前に表示・編集し、明示承認後だけ `createGoalFromAiPlan` を呼ぶ。案は承認前にはDBに保存されず、アプリ再起動で消える。
+
+`createGoalFromAiPlan` は `createGoal` と同じタイトル・期限検証を行い、案を再検証する。無効なら `LifeBankInputError`、DB失敗は元エラーでreject。承認済みの5文は `breakdown.levels[2..6]`、ミッション文面は `breakdown.questCopy` に保存し、`generatedBy='MacのローカルAI'`。報酬、分数、kind、energy、skill、完了方式は正本 `plans.json` からのみ決まり、AI文面や利用者の編集では変わらない。最初の当日バッチを同一トランザクションで作成し、翌日以降も保存済み文面と既存 `pickQuests` の予算・ローテーション規則を使う。休息モードは従来の休息テンプレートを使う。ログアウト/利用者切替時に旧利用者の案を承認しない。
+
+実機のHTTP接続はiOS/Androidとネットワーク設定に依存するため端末確認が必要。接続コードはローカルデモ用であり、公開サーバーの認証方式ではない。

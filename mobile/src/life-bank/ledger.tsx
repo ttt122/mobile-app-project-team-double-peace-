@@ -1,11 +1,12 @@
 import { router } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { WalletTransaction } from '@/data/models';
 import { componentSizes } from '@/theme/tokens';
 import { MissionTimerShortcut } from './mission-timer';
 import { Icon } from './icons';
-import { BottomSheet, Count, IconButton, Press } from './interactions';
+import { BottomSheet, Count, Press } from './interactions';
 import { amountNumber, formatYen, transactionDate, yenUnit, type Overview } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
@@ -13,40 +14,67 @@ import { corner, gap, palette, typography } from './theme';
 export function Passbook({ overview }: { overview: Overview }) {
   const { balanceVisible, setBalanceVisible } = useLifeBank();
   const { totals, earnedToday } = overview;
+  const completedToday = overview.quests.filter(quest => quest.status === 'done').length;
   return (
     <View style={styles.passbook}>
-      <View style={styles.balancePanel}>
-        <View style={styles.balanceRow}>
-          <View style={styles.labelGroup}>
-            <View style={styles.seal}><Icon name="bank" size={20} color={palette.goldInk} /></View>
-            <View>
-              <Text style={styles.accountLabel}>人生口座</Text>
-              <Text style={typography.small}>アプリ内通貨</Text>
-            </View>
-          </View>
-          <IconButton icon={balanceVisible ? 'eye' : 'eyeOff'}
-            label={balanceVisible ? '残高を隠す' : '残高を表示する'} onPress={() => setBalanceVisible(!balanceVisible)} />
+      <LinearGradient colors={['#c3b994', '#94865e', '#645b3d']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+        style={styles.hero}>
+        <View style={styles.heroTop}>
+          <Text style={styles.heroDate}>{overview.date.replaceAll('-', '.')} 時点</Text>
+          <Text accessibilityRole="header" style={styles.heroTitle}>口座照会</Text>
+          <Press accessibilityLabel={balanceVisible ? '残高を隠す' : '残高を表示する'}
+            onPress={() => setBalanceVisible(!balanceVisible)} style={styles.visibility}>
+            <Icon name={balanceVisible ? 'eye' : 'eyeOff'} size={20} color="#ffffff" />
+          </Press>
         </View>
-        <Text style={typography.muted}>現在の残高</Text>
+        <View style={styles.accountPill}>
+          <Icon name="bank" size={15} color="#ffffff" />
+          <Text style={styles.accountPillText}>人生口座</Text>
+        </View>
+        <Text style={styles.balanceLabel}>現在の残高</Text>
         <View accessible accessibilityLabel={balanceVisible ? `残高 ${formatYen(totals.balance)}` : '残高は非表示'}
-          style={styles.amountRow}>
-          {balanceVisible ? <Count value={totals.balance} style={[typography.number, styles.amount]} /> :
-            <Text style={[typography.number, styles.amount]}>••••</Text>}
-          <Text style={styles.unit}>{yenUnit}</Text>
+          style={styles.heroAmountRow}>
+          {balanceVisible ? <Count value={totals.balance} style={styles.heroAmount} /> :
+            <Text style={styles.heroAmount}>••••</Text>}
+          <Text style={styles.heroUnit}>{yenUnit}</Text>
         </View>
-      </View>
-      <View style={styles.metrics}>
-        <Metric label="本日の入金" value={earnedToday} prefix="+" />
-        <View style={styles.metricsDivider} />
-        <Metric label="累計入金額" value={totals.totalEarned} />
-      </View>
-      <View style={styles.actions}>
-        <Press style={styles.detailsButton} onPress={() => router.navigate('/bank')}>
-          <Icon name="history" color={palette.goldInk} size={18} />
-          <Text style={styles.detailsLabel}>入出金明細</Text>
-        </Press>
-        <View style={styles.metricsDivider} />
-        <MissionTimerShortcut />
+        <Text style={styles.heroNote}>積み重ねた行動が、あなたの資産になる。</Text>
+        <View style={styles.heroActions}>
+          <Press style={styles.heroButton} onPress={() => router.navigate('/quests')}>
+            <Icon name="quests" color="#ffffff" size={16} />
+            <Text style={styles.heroButtonText}>ミッションを見る</Text>
+          </Press>
+          <Press style={styles.heroButton} onPress={() => router.navigate('/bank')}>
+            <Icon name="history" color="#ffffff" size={16} />
+            <Text style={styles.heroButtonText}>明細を見る</Text>
+          </Press>
+        </View>
+      </LinearGradient>
+      <View style={styles.summarySheet}>
+        <View style={styles.sheetHandle} />
+        <View style={styles.summaryHeading}>
+          <Text style={styles.summaryTitle}>口座サマリー</Text>
+          <Text style={styles.summaryPeriod}>本日時点</Text>
+        </View>
+        <View style={styles.summaryMetrics}>
+          <View style={styles.summaryMetric}>
+            <Text style={styles.summaryLabel}>本日の入金</Text>
+            <Text style={styles.summaryValue}>{balanceVisible ? `+${amountNumber.format(earnedToday)}` : '••••'}<Text style={styles.summaryUnit}> 円</Text></Text>
+          </View>
+          <View style={styles.summaryDivider} />
+          <View style={styles.summaryMetric}>
+            <Text style={styles.summaryLabel}>累計入金</Text>
+            <Text style={styles.summaryValue}>{balanceVisible ? amountNumber.format(totals.totalEarned) : '••••'}<Text style={styles.summaryUnit}> 円</Text></Text>
+          </View>
+          <View style={styles.summaryDivider} />
+          <View style={styles.summaryMetric}>
+            <Text style={styles.summaryLabel}>今日の達成</Text>
+            <Text style={styles.summaryValue}>{completedToday}<Text style={styles.summaryUnit}> 件</Text></Text>
+          </View>
+        </View>
+        <View style={styles.timerAction}>
+          <MissionTimerShortcut />
+        </View>
       </View>
     </View>
   );
@@ -121,26 +149,45 @@ export function TransactionList({ transactions, onSelect }: {
 }
 
 const styles = StyleSheet.create({
-  passbook: { backgroundColor: palette.surface, borderRadius: corner.panel, borderWidth: 1, borderColor: palette.goldLine,
-    borderTopWidth: 3, borderTopColor: palette.gold, overflow: 'hidden' },
-  balancePanel: { paddingHorizontal: gap(5), paddingTop: gap(3), paddingBottom: gap(4) },
-  balanceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: gap(5) },
-  labelGroup: { flexDirection: 'row', alignItems: 'center', gap: gap(2) },
-  seal: { width: 38, height: 38, backgroundColor: palette.goldSoft, alignItems: 'center', justifyContent: 'center', borderRadius: corner.control },
-  accountLabel: { ...typography.strong, letterSpacing: 1 },
-  amountRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: gap(2) },
-  amount: { fontSize: componentSizes.balanceFontSize, lineHeight: 51, letterSpacing: -1.7, fontWeight: '700' },
-  unit: { ...typography.body, fontWeight: '600', color: palette.goldInk },
-  metrics: { flexDirection: 'row', backgroundColor: palette.background, borderTopWidth: 1, borderColor: palette.line,
-    paddingHorizontal: gap(5), paddingVertical: gap(3), gap: gap(4) },
-  metricsDivider: { width: 1, backgroundColor: palette.goldLine },
+  passbook: { backgroundColor: palette.surface },
+  hero: { paddingHorizontal: gap(5), paddingTop: gap(3), paddingBottom: gap(7), alignItems: 'center' },
+  heroTop: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heroDate: { color: '#ffffff', fontSize: 11, opacity: 0.9, width: 112 },
+  heroTitle: { color: '#ffffff', fontSize: 14, fontWeight: '700', letterSpacing: 2 },
+  visibility: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22,
+    backgroundColor: '#ffffff25' },
+  accountPill: { marginTop: gap(3), paddingHorizontal: gap(3), paddingVertical: gap(2), borderRadius: 100,
+    flexDirection: 'row', alignItems: 'center', gap: gap(2), backgroundColor: '#ffffff2d', borderWidth: 1,
+    borderColor: '#ffffff55' },
+  accountPillText: { color: '#ffffff', fontSize: 12, fontWeight: '700', letterSpacing: 1 },
+  balanceLabel: { color: '#ffffff', opacity: 0.9, marginTop: gap(3), fontSize: 13 },
+  heroAmountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: gap(2), marginTop: gap(1) },
+  heroAmount: { ...typography.number, color: '#ffffff', fontSize: componentSizes.balanceFontSize + 6,
+    lineHeight: 60, letterSpacing: -2, fontWeight: '700' },
+  heroUnit: { color: '#ffffff', fontSize: 17, fontWeight: '700' },
+  heroNote: { color: '#ffffff', opacity: 0.88, fontSize: 11, marginTop: gap(1) },
+  heroActions: { width: '100%', flexDirection: 'row', gap: gap(3), marginTop: gap(5) },
+  heroButton: { flex: 1, minHeight: 42, flexDirection: 'row', justifyContent: 'center', alignItems: 'center',
+    gap: gap(2), paddingHorizontal: gap(2), borderRadius: 100, backgroundColor: '#ffffff30', borderWidth: 1,
+    borderColor: '#ffffff66' },
+  heroButtonText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
+  summarySheet: { marginTop: -gap(6), backgroundColor: palette.surface, borderTopLeftRadius: gap(7),
+    borderTopRightRadius: gap(7), paddingTop: gap(2), paddingHorizontal: gap(5), paddingBottom: gap(2) },
+  sheetHandle: { alignSelf: 'center', width: 36, height: 4, borderRadius: 4, backgroundColor: palette.line,
+    marginBottom: gap(3) },
+  summaryHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: gap(3) },
+  summaryTitle: { ...typography.strong, fontSize: 15 },
+  summaryPeriod: { ...typography.small, fontSize: 11 },
+  summaryMetrics: { flexDirection: 'row', alignItems: 'stretch', gap: gap(2) },
+  summaryMetric: { flex: 1, gap: gap(2) },
+  summaryDivider: { width: 1, backgroundColor: palette.line },
+  summaryLabel: { color: palette.muted, fontSize: 10 },
+  summaryValue: { ...typography.number, fontSize: 17, fontWeight: '700' },
+  summaryUnit: { color: palette.muted, fontSize: 10, fontWeight: '600' },
+  timerAction: { marginTop: gap(3), borderTopWidth: 1, borderColor: palette.line },
   metric: { flex: 1, gap: 2 },
   metricValue: { fontSize: 20, lineHeight: 26, fontWeight: '700' },
   metricUnit: { color: palette.muted, fontSize: 11, fontWeight: '600' },
-  actions: { flexDirection: 'row', alignItems: 'stretch', borderTopWidth: 1, borderColor: palette.line },
-  detailsButton: { flex: 1, minHeight: 52, padding: gap(2), flexDirection: 'row', gap: gap(2),
-    alignItems: 'center', justifyContent: 'center', borderRadius: 0 },
-  detailsLabel: { ...typography.strong, color: palette.goldInk },
   list: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: corner.panel, overflow: 'hidden' },
   transactionRow: { minHeight: 67, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(2), borderRadius: 0 },
   transactionDivider: { borderTopWidth: 1, borderColor: palette.line },

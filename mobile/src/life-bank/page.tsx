@@ -79,8 +79,8 @@ function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: b
   );
 }
 
-export function Page({ title, description, children, showWithoutData = false, notice, scrollRef }: PropsWithChildren<{
-  title: string; description?: string; showWithoutData?: boolean;
+export function Page({ title, description, children, showWithoutData = false, home = false, notice, scrollRef }: PropsWithChildren<{
+  title: string; description?: string; showWithoutData?: boolean; home?: boolean;
   notice?: { message: ToastMessage | null; onDismiss: () => void };
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }>) {
@@ -94,17 +94,17 @@ export function Page({ title, description, children, showWithoutData = false, no
         <ScrollView
           ref={scrollRef}
           style={styles.scroll}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, home && styles.homeContent]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           refreshControl={!demo && Platform.OS !== 'web' ? <RefreshControl
             refreshing={refreshing && Boolean(overview)}
             onRefresh={reload} colors={[palette.goldInk]} tintColor={palette.goldInk}
             progressBackgroundColor={palette.surface} /> : undefined}>
-          <View style={styles.pageTitle}>
+          {!home && <View style={styles.pageTitle}>
             <Text accessibilityRole="header" style={typography.title}>{title}</Text>
             {description && <Text style={typography.small}>{description}</Text>}
-          </View>
+          </View>}
           {error && <Empty title="再読み込みが必要です" icon="refresh" description={error}>
             <Action label="再読み込み" icon="refresh" onPress={reload} disabled={refreshing} />
           </Empty>}
@@ -188,6 +188,7 @@ const styles = StyleSheet.create({
   badgeLabel: { ...typography.small, color: palette.goldInk, fontWeight: '600' },
   scroll: { flex: 1 },
   content: { paddingHorizontal: gap(5), paddingTop: gap(5), paddingBottom: gap(8), gap: gap(5) },
+  homeContent: { paddingHorizontal: 0, paddingTop: 0, gap: 0 },
   pageTitle: { gap: gap(1) },
   sectionHeader: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: gap(2) },
   sectionTitle: { flexShrink: 1 },

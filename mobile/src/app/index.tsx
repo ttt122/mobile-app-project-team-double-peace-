@@ -7,7 +7,7 @@ import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Action, Ring } from '@/life-bank/interactions';
 import { Passbook, TransactionDetails, TransactionList } from '@/life-bank/ledger';
 import { TimerDisplay, useMissionTimer } from '@/life-bank/mission-timer';
-import { formatYen, shortDate } from '@/life-bank/overview';
+import { formatYen } from '@/life-bank/overview';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { QuestList } from '@/life-bank/quests';
 import { useLifeBank } from '@/life-bank/session';
@@ -20,48 +20,50 @@ export default function HomeScreen() {
   const { run, busy } = useLifeBankProvider();
   const [selectedId, setSelectedId] = useState<number>();
   const selected = overview?.transactions.find(item => item.id === selectedId);
-  const date = overview ? new Date(`${overview.date}T12:00:00`) : null;
   const quests = overview?.quests ?? [];
   const active = quests.filter(quest => quest.status !== 'skipped');
   const completed = active.filter(quest => quest.status === 'done').length;
   const preview = active.slice(0, 2);
 
   return (
-    <Page title="口座照会" description={date ? shortDate.format(date) : undefined}>
+    <Page title="口座照会" home>
       {overview && <>
         <Passbook overview={overview} />
-        <Text style={styles.caption}>表示金額はアプリ内の架空資産です。換金できません。</Text>
-        {!demo && <FirstStepCard />}
-        <View style={styles.section}>
-          <SectionHeader title="最近の入出金" />
-          {overview.transactions.length > 0
-            ? <TransactionList transactions={overview.transactions.slice(0, 3)} onSelect={item => setSelectedId(item.id)} />
-            : <Text style={typography.muted}>ミッションを達成すると、ここに入金が記録されます。</Text>}
-        </View>
-        <View style={styles.section}>
-          <SectionHeader title="今日のミッション" action={active.length ? 'すべて見る' : undefined}
-            onPress={() => router.navigate('/quests')} />
-          {active.length ? <View style={styles.questPanel}>
-            <View style={styles.progress}>
-              <View style={styles.progressText}>
-                <Text style={typography.strong}>今日の進捗</Text>
-                <Text style={typography.small}>{active.length}件中{completed}件を達成</Text>
+        <View style={styles.homeBody}>
+          <Text style={styles.caption}>表示金額はアプリ内の架空資産です。換金できません。</Text>
+          <View style={styles.section}>
+            <SectionHeader title="最近の入出金" action={overview.transactions.length ? '明細を見る' : undefined}
+              onPress={() => router.navigate('/bank')} />
+            {overview.transactions.length > 0
+              ? <TransactionList transactions={overview.transactions.slice(0, 3)} onSelect={item => setSelectedId(item.id)} />
+              : <Text style={typography.muted}>ミッションを達成すると、ここに入金が記録されます。</Text>}
+          </View>
+          {!demo && <FirstStepCard />}
+          <View style={styles.section}>
+            <SectionHeader title="今日のミッション" action={active.length ? 'すべて見る' : undefined}
+              onPress={() => router.navigate('/quests')} />
+            {active.length ? <View style={styles.questPanel}>
+              <View style={styles.progress}>
+                <View style={styles.progressText}>
+                  <Text style={typography.strong}>今日の進捗</Text>
+                  <Text style={typography.small}>{active.length}件中{completed}件を達成</Text>
+                </View>
+                <Ring total={active.length} count={completed} />
               </View>
-              <Ring total={active.length} count={completed} />
-            </View>
-            <QuestList embedded quests={preview} onSelect={quest => router.navigate({
-              pathname: '/quests', params: { quest: String(quest.id) },
-            })} />
-          </View> : <Empty icon="quests" title="今日のミッションはありません" description="登録されたミッションがここに表示されます。">
-            {!demo && <>
-              <Action label="目標を作成する" kind="primary" onPress={() => router.navigate('/more')} icon="arrow" />
-              <Action label="サンプルを見る" kind="text" onPress={() => setDemo(true)} />
-            </>}
-          </Empty>}
+              <QuestList embedded quests={preview} onSelect={quest => router.navigate({
+                pathname: '/quests', params: { quest: String(quest.id) },
+              })} />
+            </View> : <Empty icon="quests" title="今日のミッションはありません" description="登録されたミッションがここに表示されます。">
+              {!demo && <>
+                <Action label="目標を作成する" kind="primary" onPress={() => router.navigate('/more')} icon="arrow" />
+                <Action label="サンプルを見る" kind="text" onPress={() => setDemo(true)} />
+              </>}
+            </Empty>}
+          </View>
+          {!demo && overview.goals.some(goal => goal.status === 'active') &&
+            <Action label="ミッションを追加" disabled={busy} onPress={() => { void run(api => api.addTasks()); }} />}
+          {overview.goals.length > 0 && <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />}
         </View>
-        {!demo && overview.goals.some(goal => goal.status === 'active') &&
-          <Action label="ミッションを追加" disabled={busy} onPress={() => { void run(api => api.addTasks()); }} />}
-        {overview.goals.length > 0 && <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />}
         {selected && <TransactionDetails transaction={selected} onClose={() => setSelectedId(undefined)} />}
       </>}
     </Page>
@@ -130,11 +132,13 @@ function FirstStepCard() {
 }
 
 const styles = StyleSheet.create({
+  homeBody: { gap: gap(4), paddingHorizontal: gap(5), paddingTop: gap(3), paddingBottom: gap(8),
+    backgroundColor: palette.surface },
   first: { gap: gap(2), padding: gap(4), borderWidth: 1, borderColor: palette.goldLine, backgroundColor: palette.surface, borderRadius: corner.panel },
   section: { gap: gap(2) },
   questPanel: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line,
     borderRadius: corner.panel, overflow: 'hidden' },
   progress: { flexDirection: 'row', gap: gap(3), alignItems: 'center', paddingHorizontal: gap(4), paddingVertical: gap(2) },
   progressText: { flex: 1, gap: 2 },
-  caption: { ...typography.small, marginTop: -gap(3) },
+  caption: { ...typography.small, textAlign: 'center', fontSize: 11 },
 });

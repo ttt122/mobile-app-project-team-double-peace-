@@ -1,6 +1,9 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState, type ComponentRef, type PropsWithChildren, type Ref } from 'react';
-import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
+  type LayoutRectangle,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './icons';
@@ -16,7 +19,12 @@ const menuItems = [
 
 function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: boolean; reload: () => void }) {
   const [expanded, setExpanded] = useState(false);
-  useFocusEffect(useCallback(() => () => setExpanded(false), []));
+  const [actionsTop, setActionsTop] = useState(0);
+  const [toggleLayout, setToggleLayout] = useState<LayoutRectangle | null>(null);
+  const closeMenu = useCallback(() => setExpanded(false), []);
+  useFocusEffect(useCallback(() => closeMenu, [closeMenu]));
+  const menuOpen = expanded && toggleLayout !== null;
+  const toggleTop = actionsTop + (toggleLayout?.y ?? 0);
 
   return (
     <>
@@ -25,7 +33,7 @@ function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: b
           <View style={styles.brandIcon}><Icon name="bank" size={20} color={palette.goldSoft} /></View>
           <Text style={styles.brandText}>LIFE BANK</Text>
         </View>
-        <View style={styles.headerActions}>
+        <View style={styles.headerActions} onLayout={event => setActionsTop(event.nativeEvent.layout.y)}>
           {demo ? (
             <Press onPress={() => { setExpanded(false); router.navigate('/more'); }}
               accessibilityLabel="サンプル表示の設定" style={styles.demoBadge}>
@@ -35,24 +43,38 @@ function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: b
           ) : (
             <IconButton icon="refresh" bordered label="読み込み直す" onPress={reload} disabled={refreshing} busy={refreshing} />
           )}
-          <Press accessibilityLabel="メニュー" accessibilityState={{ expanded }}
-            onPress={() => setExpanded(open => !open)} style={styles.menuToggle}>
-            <Icon name={expanded ? 'close' : 'menu'} size={21} color={palette.goldInk} />
+          <Press accessibilityLabel="メニュー" accessibilityState={{ expanded: menuOpen }}
+            onLayout={event => setToggleLayout(event.nativeEvent.layout)}
+            onPress={() => setExpanded(true)} style={[styles.menuToggle, menuOpen && styles.hiddenToggle]}>
+            <Icon name="menu" size={21} color={palette.goldInk} />
           </Press>
         </View>
       </View>
-      {expanded && <View style={styles.menuPanel}>
-        {menuItems.map(item => (
-          <Press key={item.path} accessibilityLabel={item.label} style={styles.menuItem} onPress={() => {
-            setExpanded(false);
-            router.navigate(item.path);
-          }}>
-            <Icon name={item.icon} size={20} color={palette.goldInk} />
-            <Text style={[typography.strong, styles.menuLabel]}>{item.label}</Text>
-            <Icon name="chevron" size={15} color={palette.muted} />
-          </Press>
-        ))}
-      </View>}
+      {menuOpen && <Modal transparent visible onRequestClose={closeMenu} statusBarTranslucent navigationBarTranslucent>
+        <View style={styles.overlay} accessibilityViewIsModal onAccessibilityEscape={closeMenu}>
+          <Pressable accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={closeMenu} />
+          <SafeAreaView style={styles.overlay} pointerEvents="box-none">
+            <View pointerEvents="box-none" style={[styles.overlayFrame, { paddingTop: toggleTop + toggleLayout.height + gap(2) }]}>
+              <Press accessibilityLabel="メニューを閉じる" accessibilityState={{ expanded: true }} onPress={closeMenu}
+                style={[styles.menuToggle, styles.closeToggle, { top: toggleTop, width: toggleLayout.width, height: toggleLayout.height }]}>
+                <Icon name="close" size={21} color={palette.goldInk} />
+              </Press>
+              <ScrollView keyboardShouldPersistTaps="always" style={styles.menuPanel} contentContainerStyle={styles.menuContent}>
+                {menuItems.map(item => (
+                  <Press key={item.path} accessibilityLabel={item.label} style={styles.menuItem} onPress={() => {
+                    closeMenu();
+                    router.navigate(item.path);
+                  }}>
+                    <Icon name={item.icon} size={20} color={palette.goldInk} />
+                    <Text style={[typography.strong, styles.menuLabel]}>{item.label}</Text>
+                    <Icon name="chevron" size={15} color={palette.muted} />
+                  </Press>
+                ))}
+              </ScrollView>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>}
     </>
   );
 }
@@ -152,8 +174,13 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: gap(1) },
   menuToggle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center',
     borderColor: palette.line, borderWidth: 1 },
-  menuPanel: { alignSelf: 'flex-end', minWidth: 180, maxWidth: '90%', marginRight: gap(5), marginTop: gap(2),
-    padding: gap(1), borderRadius: corner.control, borderColor: palette.line, borderWidth: 1, backgroundColor: palette.surface },
+  hiddenToggle: { opacity: 0 },
+  overlay: { flex: 1 },
+  overlayFrame: { flex: 1, alignSelf: 'center', width: '100%', maxWidth: layout.maxWidth },
+  closeToggle: { position: 'absolute', right: gap(5), backgroundColor: palette.surface },
+  menuPanel: { flexGrow: 0, flexShrink: 1, alignSelf: 'flex-end', minWidth: 180, maxWidth: '90%', marginRight: gap(5),
+    borderRadius: corner.control, borderColor: palette.line, borderWidth: 1, backgroundColor: palette.surface },
+  menuContent: { padding: gap(1) },
   menuItem: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: gap(2), padding: gap(2) },
   menuLabel: { flex: 1 },
   demoBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: gap(2) },

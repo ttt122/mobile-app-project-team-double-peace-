@@ -5,9 +5,7 @@ import type { Quest } from '@/data/models';
 import { useLifeBank as useService } from '@/features/life-bank/state';
 import { FocusTimerError, type Deposit, type FocusTimerSnapshot, type LifeBankService, type TimerCompletion } from '@/services/life-bank';
 import { componentSizes } from '@/theme/tokens';
-import { TimerShortcut as FreeTimerShortcut } from './focus-timer';
-import { Icon } from './icons';
-import { Action, BottomSheet, Press, SuccessMark } from './interactions';
+import { Action, BottomSheet, SuccessMark } from './interactions';
 import { formatYen } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
@@ -322,22 +320,7 @@ export function useMissionTimer() {
   return timer;
 }
 
-export function MissionTimerShortcut() {
-  const { demo } = useLifeBank();
-  const timer = useMissionTimer();
-  if (demo) return <FreeTimerShortcut />;
-  return (
-    <Press onPress={timer.open} style={styles.shortcut}>
-      <Icon name="clock" size={18} color={palette.goldInk} />
-      <Text style={styles.shortcutText}>{timer.active ? '計測中のタイマー' : '集中タイマー'}</Text>
-    </Press>
-  );
-}
-
 const styles = StyleSheet.create({
-  shortcut: { flex: 1, minHeight: 52, flexDirection: 'row', justifyContent: 'center',
-    alignItems: 'center', padding: gap(2), gap: gap(2), borderRadius: 0 },
-  shortcutText: { ...typography.strong, color: palette.goldInk, flexShrink: 1 },
   scroll: { flexGrow: 0 },
   sheet: { gap: gap(3) },
   copy: { flex: 1, gap: gap(1) },

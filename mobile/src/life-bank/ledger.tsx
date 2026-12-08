@@ -4,7 +4,6 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { WalletTransaction } from '@/data/models';
 import { componentSizes } from '@/theme/tokens';
-import { MissionTimerShortcut } from './mission-timer';
 import { Icon } from './icons';
 import { BottomSheet, Count, Press } from './interactions';
 import { amountNumber, formatYen, transactionDate, yenUnit, type Overview } from './overview';
@@ -14,7 +13,6 @@ import { corner, gap, palette, typography } from './theme';
 export function Passbook({ overview }: { overview: Overview }) {
   const { balanceVisible, setBalanceVisible } = useLifeBank();
   const { totals, earnedToday } = overview;
-  const completedToday = overview.quests.filter(quest => quest.status === 'done').length;
   return (
     <View style={styles.passbook}>
       <LinearGradient colors={['#c3b994', '#94865e', '#645b3d']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -68,12 +66,9 @@ export function Passbook({ overview }: { overview: Overview }) {
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryMetric}>
-            <Text style={styles.summaryLabel}>今日の達成</Text>
-            <Text style={styles.summaryValue}>{completedToday}<Text style={styles.summaryUnit}> 件</Text></Text>
+            <Text style={styles.summaryLabel}>累計出金</Text>
+            <Text style={styles.summaryValue}>{balanceVisible ? amountNumber.format(totals.totalSpent) : '••••'}<Text style={styles.summaryUnit}> 円</Text></Text>
           </View>
-        </View>
-        <View style={styles.timerAction}>
-          <MissionTimerShortcut />
         </View>
       </View>
     </View>
@@ -124,8 +119,9 @@ export function TransactionList({ transactions, onSelect }: {
         const amount = signedAmount(transaction);
         const content = (
           <>
-            <View style={[styles.transactionIcon, deposit && styles.depositIcon]}>
-              <Icon name={deposit ? 'in' : 'out'} color={deposit ? palette.success : palette.goldInk} size={17} />
+            <View style={[styles.transactionBadge, deposit ? styles.depositBadge : styles.withdrawBadge]}>
+              <Icon name={deposit ? 'deposit' : 'withdraw'} color={deposit ? palette.success : palette.goldInk} size={18} />
+              <Text style={[styles.transactionType, deposit ? styles.depositText : styles.withdrawText]}>{deposit ? '入金' : '出金'}</Text>
             </View>
             <View style={styles.transactionCopy}>
               <Text style={typography.strong}>{transaction.label}</Text>
@@ -181,19 +177,21 @@ const styles = StyleSheet.create({
   summaryMetrics: { flexDirection: 'row', alignItems: 'stretch', gap: gap(2) },
   summaryMetric: { flex: 1, gap: gap(2) },
   summaryDivider: { width: 1, backgroundColor: palette.line },
-  summaryLabel: { color: palette.muted, fontSize: 10 },
+  summaryLabel: { color: palette.muted, fontSize: 11 },
   summaryValue: { ...typography.number, fontSize: 17, fontWeight: '700' },
-  summaryUnit: { color: palette.muted, fontSize: 10, fontWeight: '600' },
-  timerAction: { marginTop: gap(3), borderTopWidth: 1, borderColor: palette.line },
+  summaryUnit: { color: palette.muted, fontSize: 11, fontWeight: '600' },
   metric: { flex: 1, gap: 2 },
   metricValue: { fontSize: 20, lineHeight: 26, fontWeight: '700' },
   metricUnit: { color: palette.muted, fontSize: 11, fontWeight: '600' },
   list: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: corner.panel, overflow: 'hidden' },
-  transactionRow: { minHeight: 67, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(2), borderRadius: 0 },
+  transactionRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(2), borderRadius: 0 },
   transactionDivider: { borderTopWidth: 1, borderColor: palette.line },
-  transactionIcon: { width: 36, height: 36, borderRadius: corner.control, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.goldSoft },
-  depositIcon: { backgroundColor: palette.successSoft },
-  transactionCopy: { flex: 1 },
+  transactionBadge: { width: 47, minHeight: 51, borderRadius: corner.control, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  depositBadge: { backgroundColor: palette.successSoft },
+  withdrawBadge: { backgroundColor: palette.goldSoft },
+  transactionType: { fontSize: 11, lineHeight: 14, fontWeight: '700' },
+  withdrawText: { color: palette.goldInk },
+  transactionCopy: { flex: 1, gap: 3 },
   transactionAmount: { fontSize: 15, lineHeight: 21, fontWeight: '700', flexShrink: 1, textAlign: 'right' },
   depositText: { color: palette.success },
   detail: { marginTop: gap(4), padding: gap(4), backgroundColor: palette.goldSoft, borderRadius: corner.control },

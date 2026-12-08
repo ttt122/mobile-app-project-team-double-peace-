@@ -1,8 +1,9 @@
 import Constants from 'expo-constants';
 import { useState, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 
 import { Action } from '@/life-bank/interactions';
+import { Reveal } from '@/life-bank/motion';
 import { Page } from '@/life-bank/page';
 import { gap, palette, typography } from '@/life-bank/theme';
 import { getAuthState, restoreAuthState, signInWithGoogle, signOut, subscribeAuthState } from '@/services/auth';
@@ -28,7 +29,7 @@ export default function AccountScreen() {
 
   return (
     <Page title="アカウント" showWithoutData>
-      <View style={styles.panel}>
+      <Reveal style={styles.panel}>
         {auth.status === 'authenticated' ? <>
           <Text style={typography.section}>ログイン中</Text>
           {auth.user.email && <Text style={typography.body}>{auth.user.email}</Text>}
@@ -47,7 +48,7 @@ export default function AccountScreen() {
             <Text style={typography.muted}>Googleログインは開発ビルドでご利用ください。</Text>}
         </>}
         {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-      </View>
+      </Reveal>
     </Page>
   );
 }

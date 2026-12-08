@@ -7,6 +7,7 @@ import { useLifeBank } from '@/features/life-bank/state';
 import { Action, Card, Copy, Field, SectionTitle, styles } from '@/features/life-bank/ui';
 import { emptyDeadline, formatGoalDeadline, GoalDeadline } from '@/life-bank/goal-deadline';
 import { Toggle, type ToastMessage } from '@/life-bank/interactions';
+import { Reveal } from '@/life-bank/motion';
 import { formatYen } from '@/life-bank/overview';
 import { Page } from '@/life-bank/page';
 import { useLifeBank as useInterface } from '@/life-bank/session';
@@ -227,7 +228,7 @@ export default function MoreScreen() {
             <Action label="計画を閉じる" tone="outline" onPress={() => router.setParams({ goalId: undefined })} />
           </>
         )}
-        <View key={section ?? 'settings'} style={styles.card} onLayout={({ nativeEvent }) => {
+        <Reveal key={section ?? 'settings'} style={styles.card} onLayout={({ nativeEvent }) => {
           if (section === 'new-goal' && scroll.current) {
             scroll.current.scrollTo({ y: nativeEvent.layout.y, animated: false });
             router.setParams({ section: undefined });
@@ -285,7 +286,7 @@ export default function MoreScreen() {
               <Action label="案を破棄" tone="outline" onPress={invalidateAiDraft} />
             </View>
           </>}
-        </View>
+        </Reveal>
 
         <Action label={showProfile ? 'プロフィールを閉じる' : 'プロフィール'} tone="outline" onPress={() => setShowProfile(!showProfile)} />
         {showProfile && <ProfileForm profile={state.profile} />}

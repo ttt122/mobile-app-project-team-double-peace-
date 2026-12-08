@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { BankAnalytics } from '@/life-bank/bank-summary';
 import { Press, SearchField } from '@/life-bank/interactions';
 import { Metric, TransactionDetails, TransactionList } from '@/life-bank/ledger';
+import { Reveal } from '@/life-bank/motion';
 import { Empty, Page, SectionHeader } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
@@ -31,12 +32,12 @@ export default function BankScreen() {
     <>
       <Page title="入出金明細">
         {overview && <>
-          <View style={styles.summary}>
+          <Reveal style={styles.summary}>
             <Metric label="入金合計" value={overview.totals.totalEarned} />
             <View style={styles.divider} />
             <Metric label="出金合計" value={overview.totals.totalSpent} />
-          </View>
-          <View style={styles.listSection}>
+          </Reveal>
+          <Reveal style={styles.listSection}>
             <SectionHeader title="取引履歴" />
             <SearchField value={search} onChange={setSearch} />
             <View style={styles.filters}>
@@ -48,7 +49,7 @@ export default function BankScreen() {
             {matching.length > 0 ? <TransactionList transactions={matching} onSelect={item => setSelectedId(item.id)} /> :
               <Empty title={transactions.length > 0 ? '条件に合う明細はありません' : '入出金の記録はまだありません'}
                 icon="history" description={transactions.length > 0 ? '検索語や絞り込み条件を変えてください。' : undefined} />}
-          </View>
+          </Reveal>
           {!demo && <BankAnalytics />}
         </>}
       </Page>

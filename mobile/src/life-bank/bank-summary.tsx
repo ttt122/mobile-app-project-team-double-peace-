@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { LifeBankService } from '@/services/life-bank';
 import { Action } from './interactions';
 import { Metric } from './ledger';
+import { ProgressFill, Reveal } from './motion';
 import { formatYen } from './overview';
 import { SectionHeader } from './page';
 import { useLifeBank } from './session';
@@ -24,7 +25,7 @@ export function BankAnalytics() {
   const max = Math.max(1, ...assetSeries.map(item => Math.abs(item.balance)));
 
   return (
-    <View style={styles.panel}>
+    <Reveal style={styles.panel}>
       <SectionHeader title="期間別の入金" />
       <View style={styles.row}><Metric label="本日" value={income.today} /><Metric label="今週" value={income.week} /></View>
       <View style={styles.row}><Metric label="今月" value={income.month} /><Metric label="今年" value={income.year} /></View>
@@ -33,10 +34,11 @@ export function BankAnalytics() {
         <View style={styles.chart}>
           {assetSeries.map(({ date, balance }) => <View key={date} accessible accessibilityLabel={`${date}、${formatYen(balance)}`} style={styles.column}>
             <View style={styles.above}>
-              {balance >= 0 && <View style={[styles.bar, { height: `${100 * balance / max}%` }]} />}
+              {balance >= 0 && <ProgressFill axis="height" percent={100 * balance / max} style={styles.bar} />}
             </View>
             <View style={styles.below}>
-              {balance < 0 && <View style={[styles.bar, styles.negative, { height: `${100 * Math.abs(balance) / max}%` }]} />}
+              {balance < 0 && <ProgressFill axis="height" percent={100 * Math.abs(balance) / max}
+                style={[styles.bar, styles.negative]} />}
             </View>
           </View>)}
         </View>
@@ -54,7 +56,7 @@ export function BankAnalytics() {
         <SectionHeader title="目標別の入金" />
         {earningsByGoal.map(goal => <AmountRow key={goal.goalId} label={goal.title} amount={goal.earned} visible={balanceVisible} />)}
       </>}
-    </View>
+    </Reveal>
   );
 }
 

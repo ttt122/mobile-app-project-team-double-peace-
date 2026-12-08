@@ -6,6 +6,7 @@ import type { Goal } from '@/data/models';
 import { MissionProgress, PlanRoadmap, SkillRoadmap } from '@/life-bank/goal-roadmap';
 import { Icon } from '@/life-bank/icons';
 import { Action, BottomSheet, Press } from '@/life-bank/interactions';
+import { Reveal } from '@/life-bank/motion';
 import { Empty, Page } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
@@ -27,7 +28,8 @@ export default function GoalsScreen() {
         {!demo && <Action label={goals.length ? '目標を追加' : '目標を作成する'} kind="primary"
           onPress={() => router.navigate('/more?section=new-goal')} />}
         {goals.length === 0 ? <Empty icon="skills" title="登録された目標はありません" /> : goals.map(goal => (
-            <Press key={goal.id} style={styles.goal} onPress={() => setSelectedId(goal.id)}>
+          <Reveal key={goal.id}>
+            <Press style={styles.goal} onPress={() => setSelectedId(goal.id)}>
               <View style={styles.goalHeader}>
                 <View style={styles.copy}>
                   <Text style={typography.small}>{isIndependentAiGoal(goal) ? 'AI計画' : goal.category} ・ {status[goal.status]}</Text>
@@ -37,6 +39,7 @@ export default function GoalsScreen() {
               </View>
               <MissionProgress progress={goal.progress} />
             </Press>
+          </Reveal>
         ))}
       </Page>
       {selected && <GoalDetails key={selected.id} goal={selected} demo={demo} onClose={() => setSelectedId(undefined)} />}

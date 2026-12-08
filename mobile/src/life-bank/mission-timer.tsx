@@ -6,6 +6,7 @@ import { useLifeBank as useService } from '@/features/life-bank/state';
 import { FocusTimerError, type Deposit, type FocusTimerSnapshot, type LifeBankService, type TimerCompletion } from '@/services/life-bank';
 import { componentSizes } from '@/theme/tokens';
 import { Action, BottomSheet, SuccessMark } from './interactions';
+import { ProgressFill } from './motion';
 import { formatYen } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
@@ -246,7 +247,7 @@ export function TimerDisplay({ timer, requiredSeconds }: { timer: FocusTimerSnap
       </Text>
       <View accessible accessibilityRole="progressbar" accessibilityLabel="ミッションの計測進捗"
         accessibilityValue={{ min: 0, max: 100, now: progress }} style={styles.track}>
-        <View style={[styles.fill, { width: `${progress}%` }]} />
+        <ProgressFill percent={progress} style={styles.fill} />
       </View>
       <Text style={typography.small}>経過 {formatTimerSeconds(elapsed)} / {formatTimerSeconds(total)} ・ {progress}%</Text>
       <Text style={typography.small}>残り {formatTimerSeconds(remaining)}</Text>

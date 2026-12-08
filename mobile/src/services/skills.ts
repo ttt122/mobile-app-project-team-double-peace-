@@ -36,7 +36,8 @@ export async function getGoalSkills(repo: Repositories, goalId: number): Promise
   const skills = [...breakdown.skills].sort((a, b) => a.order - b.order).map((skill): SkillProgress => {
     const { done, total } = counts.get(skill.name) ?? { done: 0, total: 0 };
     const mastered = total > 0 && done >= total;
-    const status = mastered ? 'mastered' : done > 0 ? 'in-progress' : previousMastered ? 'next' : 'locked';
+    const status = mastered ? 'mastered' : done > 0 ? 'in-progress'
+      : breakdown.questTemplates ? 'next' : previousMastered ? 'next' : 'locked';
     previousMastered = mastered;
     return { ...skill, done, total, status };
   });

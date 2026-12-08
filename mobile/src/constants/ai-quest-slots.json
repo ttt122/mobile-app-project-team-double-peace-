@@ -1,0 +1,8 @@
+{
+  "start": { "minutes": 2, "reward": 10, "kind": "micro", "energy": "low", "completionType": "instant", "description": "目標に向けて今すぐできる最初の小さな一歩" },
+  "small": { "minutes": 5, "reward": 50, "kind": "micro", "energy": "low", "completionType": "instant", "description": "5分以内で終わる具体的な行動" },
+  "action": { "minutes": 15, "reward": 150, "kind": "normal", "energy": "normal", "completionType": "instant", "description": "成果を確認できる一つの作業。15分は目安で、完了は行動結果で判断" },
+  "focus": { "minutes": 30, "reward": 500, "kind": "normal", "energy": "high", "completionType": "duration", "description": "30分間の集中作業。完了にはタイマーが必須" },
+  "review": { "minutes": 3, "reward": 40, "kind": "micro", "energy": "low", "completionType": "instant", "description": "短い振り返りや記録" },
+  "plan": { "minutes": 5, "reward": 60, "kind": "normal", "energy": "normal", "completionType": "instant", "description": "次に進むための準備や予定決め" }
+}

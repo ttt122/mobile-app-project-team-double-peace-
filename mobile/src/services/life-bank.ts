@@ -7,7 +7,7 @@ import { createRepositories } from '../data/repositories.ts';
 import { getBankSummary } from './bank.ts';
 import { dateIndex, localDate } from './date.ts';
 import { reachedHealthQuests } from './health.ts';
-import { buildAiBreakdown, buildBreakdown, nextAction, pickQuests, readAiQuestCopy, resolveCategory } from './plans.ts';
+import { buildAiBreakdown, buildBreakdown, isIndependentAiGoal, nextAction, pickGoalQuests, resolveCategory } from './plans.ts';
 import { validateAiPlan, type AiPlanDraft } from './local-ai.ts';
 import { getGoalSkills } from './skills.ts';
 
@@ -115,7 +115,7 @@ async function addBatch(
   repo: Repositories, goal: Pick<Goal, 'id' | 'category' | 'breakdown'>, dailyMinutes: number,
   date: string, timestamp: number, offset: number, mode: EnergyMode,
 ) {
-  const templates = pickQuests(goal.category, dailyMinutes, dateIndex(date) + offset, mode, readAiQuestCopy(goal));
+  const templates = pickGoalQuests(goal, dailyMinutes, dateIndex(date) + offset, mode);
   for (const template of templates) {
     await repo.quests.create({ ...template, goalId: goal.id, questDate: date, createdAt: timestamp });
   }
@@ -172,7 +172,7 @@ async function depositQuest(repo: Repositories, quest: Quest, now: Date): Promis
   const createdAt = now.getTime();
   const deposited = await repo.transactions.append({
     refKey: `quest:${quest.id}:complete`, type: 'deposit', amount: quest.reward,
-    label: quest.title, category: goal?.category, createdAt,
+    label: quest.title, category: goal ? isIndependentAiGoal(goal) ? 'AI計画' : goal.category : '', createdAt,
   });
   await repo.quests.setStatus(quest.id, 'done', createdAt);
   return deposited ? { amount: quest.reward, title: quest.title } : null;
@@ -371,17 +371,17 @@ export function createLifeBankService(
       return id;
     }),
 
-    createGoalFromAiPlan: (input: GoalInput, proposal: AiPlanDraft) => transact(async (repo, now) => {
+    createGoalFromAiPlan: (input: Pick<GoalInput, 'title' | 'deadline'>, proposal: AiPlanDraft) => transact(async (repo, now) => {
       const title = input.title.trim();
       if (!title || title.length > 80) throw new LifeBankInputError('目標タイトルを1〜80文字で入力してください。');
       const deadline = input.deadline.trim();
       if (!validDeadline(deadline)) throw new LifeBankInputError('期限は実在する日付を YYYY-MM-DD の形式で入力してください。');
-      const category = resolveCategory(input.category);
+      const category = 'その他' as const; // 既存DBの必須列。生成内容には使用しない。
       let draft: AiPlanDraft;
-      try { draft = validateAiPlan(proposal, category); }
+      try { draft = validateAiPlan(proposal); }
       catch { throw new LifeBankInputError('AIの計画案を確認してから保存してください。'); }
       const profile = (await repo.profile.get()) ?? defaultProfile;
-      const breakdown = JSON.stringify(buildAiBreakdown(title, category, profile.abilityNote, draft));
+      const breakdown = JSON.stringify(buildAiBreakdown(title, profile.abilityNote, draft));
       const createdAt = now.getTime();
       const { lastInsertRowId: id } = await repo.goals.create({ title, category, deadline, breakdown, createdAt });
       await addBatch(repo, { id, category, breakdown }, profile.dailyMinutes, localDate(now), createdAt, 0, energyMode);

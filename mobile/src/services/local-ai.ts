@@ -1,14 +1,23 @@
-import type { GoalCategory } from '../data/models';
-import { getPlan } from './plans.ts';
+import slots from '../constants/ai-quest-slots.json' with { type: 'json' };
+import { deriveCompletionType } from '../data/completion.ts';
+
+export const aiQuestRoles = ['start', 'small', 'action', 'focus', 'review', 'plan'] as const;
+export type AiQuestRole = typeof aiQuestRoles[number];
+export const aiQuestSlots = slots as Record<AiQuestRole, {
+  minutes: number; reward: number; kind: 'micro' | 'normal'; energy: 'low' | 'normal' | 'high';
+  completionType: 'instant' | 'duration'; description: string;
+}>;
 
 export type AiPlanDraft = {
+  successCriterion: string;
+  reviewAction: string;
   stages: string[];
-  quests: { title: string; detail: string }[];
+  skills: string[];
+  quests: { role: AiQuestRole; title: string; detail: string; skill: string }[];
 };
 
 export type AiPlanRequest = {
   title: string;
-  category: GoalCategory;
   abilityNote: string;
   dailyMinutes: number;
   deadline: string;
@@ -32,20 +41,48 @@ function boundedText(value: unknown, max: number, label: string): string {
   return value.trim();
 }
 
-export function validateAiPlan(value: unknown, category: GoalCategory): AiPlanDraft {
+export function validateAiPlan(value: unknown): AiPlanDraft {
   if (!value || typeof value !== 'object') throw new LocalAiError('AIの返答を読み取れませんでした。');
   const draft = value as Partial<AiPlanDraft>;
-  const expected = getPlan(category).quests.length;
   if (!Array.isArray(draft.stages) || draft.stages.length !== 5
-    || !Array.isArray(draft.quests) || draft.quests.length !== expected) {
+    || !Array.isArray(draft.skills) || draft.skills.length < 3 || draft.skills.length > 6
+    || !Array.isArray(draft.quests) || draft.quests.length < 4 || draft.quests.length > 8) {
     throw new LocalAiError('AIの計画の項目数が正しくありません。作り直してください。');
   }
+  const skills = draft.skills.map((skill, index) => boundedText(skill, 40, `スキル${index + 1}`));
+  if (new Set(skills).size !== skills.length) throw new LocalAiError('同じスキルが重複しています。');
+  const quests = draft.quests.map((quest, index) => {
+    if (!quest || !aiQuestRoles.includes(quest.role)) throw new LocalAiError(`ミッション${index + 1}の種類が不正です。`);
+    const skill = boundedText(quest.skill, 40, `ミッション${index + 1}のスキル`);
+    if (!skills.includes(skill)) throw new LocalAiError(`ミッション${index + 1}のスキルが計画にありません。`);
+    const title = boundedText(quest.title, 80, `ミッション${index + 1}の名前`);
+    const detail = boundedText(quest.detail, 200, `ミッション${index + 1}の説明`);
+    const timeInTitle = title.match(/([0-9０-９]+)\s*分間/);
+    const number = timeInTitle?.[1].replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xff10));
+    if (quest.role === 'focus' ? number !== '30' : !!timeInTitle) {
+      throw new LocalAiError(`ミッション${index + 1}の時間表現を確認してください。集中作業は「30分間」と書きます。`);
+    }
+    if (deriveCompletionType(aiQuestSlots[quest.role].kind, title, detail) !== aiQuestSlots[quest.role].completionType) {
+      throw new LocalAiError(`ミッション${index + 1}の時間表現と達成方法が一致しません。`);
+    }
+    return {
+      role: quest.role,
+      title,
+      detail,
+      skill,
+    };
+  });
+  if (aiQuestSlots[quests[0].role].kind !== 'micro' || new Set(quests.map(quest => quest.title)).size !== quests.length) {
+    throw new LocalAiError('最初のミッションを小さな行動にし、名前の重複をなくしてください。');
+  }
+  if (!quests.some(quest => quest.role === 'review')) {
+    throw new LocalAiError('週ごとの振り返りに使えるミッションを1件含めてください。');
+  }
   return {
+    successCriterion: boundedText(draft.successCriterion, 160, '達成の判定基準'),
+    reviewAction: boundedText(draft.reviewAction, 160, '週ごとの振り返り'),
     stages: draft.stages.map((stage, index) => boundedText(stage, 160, `計画の段階${index + 1}`)),
-    quests: draft.quests.map((quest, index) => ({
-      title: boundedText(quest?.title, 80, `ミッション${index + 1}の名前`),
-      detail: boundedText(quest?.detail, 200, `ミッション${index + 1}の説明`),
-    })),
+    skills, quests,
   };
 }
 
@@ -64,8 +101,7 @@ export async function requestLocalAiPlan(endpoint: string, token: string, input:
   try {
     const response = await fetch(new URL('/plan', url).toString(), {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Life-Bank-Token': token.trim() }, signal: controller.signal,
-      body: JSON.stringify({ ...input, templates: getPlan(input.category).quests.map(({ title, detail, skill, minutes, kind, energy }) =>
-        ({ title, detail, skill, minutes, kind, energy })) }),
+      body: JSON.stringify(input),
     });
     const body: unknown = await response.json();
     if (!response.ok) {
@@ -73,7 +109,7 @@ export async function requestLocalAiPlan(endpoint: string, token: string, input:
         ? body.error : `AIサーバーが応答しませんでした（${response.status}）。`;
       throw new LocalAiError(message);
     }
-    return validateAiPlan(body, input.category);
+    return validateAiPlan(body);
   } catch (error) {
     if (error instanceof LocalAiError) throw error;
     throw new LocalAiError(controller.signal.aborted

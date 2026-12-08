@@ -31,8 +31,13 @@ export interface Breakdown {
   skills: { name: string; order: number; requires: string | null }[];
   abilityNote: string;
   generatedBy: string;
-  /** AI が提案した文面のみ。時間・報酬・種別は既存テンプレートが正。 */
+  /** AIが提案し、利用者が承認した達成の証拠と週次の見直し方法。 */
+  successCriterion?: string;
+  reviewAction?: string;
+  /** 旧AI計画の互換形式。現在の新規作成では使わない。 */
   questCopy?: { title: string; detail: string }[];
+  /** 分野に依存しないAI計画。報酬・時間・完了方式は固定スロットから導出。 */
+  questTemplates?: (Pick<Quest, 'title' | 'detail' | 'skill' | 'minutes' | 'reward' | 'kind' | 'energy' | 'completionType'> & { role: string })[];
 }
 
 export type QuestKind = 'normal' | 'micro' | 'start2' | 'health' | 'rest';

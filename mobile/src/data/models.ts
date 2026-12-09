@@ -20,6 +20,7 @@ export interface Goal {
   id: number;
   title: string;
   category: GoalCategory;
+  startDate: string;
   deadline: string;
   status: GoalStatus;
   breakdown: string;

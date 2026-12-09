@@ -2,10 +2,10 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { deriveCompletionType } from './completion.ts';
 import type { QuestKind } from './models';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const timestampDefault = "(CAST(unixepoch('subsec') * 1000 AS INTEGER))";
 
-const schemaV2 = `
+const schemaV3 = `
   CREATE TABLE profile (
     id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     name TEXT NOT NULL DEFAULT '',
@@ -18,6 +18,7 @@ const schemaV2 = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'その他',
+    start_date TEXT NOT NULL DEFAULT '',
     deadline TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'done', 'archived')),
     breakdown TEXT NOT NULL DEFAULT '{}',
@@ -79,22 +80,25 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   await db.withExclusiveTransactionAsync(async (transaction) => {
     const version = await transaction.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
     if (version?.user_version === SCHEMA_VERSION) return;
-    if (version?.user_version !== 0 && version?.user_version !== 1) {
+    if (version?.user_version !== 0 && version?.user_version !== 1 && version?.user_version !== 2) {
       throw new Error(`Unsupported LIFE BANK database version: ${version?.user_version}`);
     }
     if (version.user_version === 0) {
-      await transaction.execAsync(schemaV2);
+      await transaction.execAsync(schemaV3);
     } else {
-      await transaction.execAsync(
-        "ALTER TABLE quests ADD COLUMN completion_type TEXT NOT NULL DEFAULT 'instant' CHECK (completion_type IN ('instant', 'duration', 'distance'))",
-      );
-      const quests = await transaction.getAllAsync<{ id: number; kind: QuestKind; title: string; detail: string }>(
-        'SELECT id, kind, title, detail FROM quests',
-      );
-      for (const quest of quests) {
-        await transaction.runAsync('UPDATE quests SET completion_type = ? WHERE id = ?',
-          deriveCompletionType(quest.kind, quest.title, quest.detail), quest.id);
+      if (version.user_version === 1) {
+        await transaction.execAsync(
+          "ALTER TABLE quests ADD COLUMN completion_type TEXT NOT NULL DEFAULT 'instant' CHECK (completion_type IN ('instant', 'duration', 'distance'))",
+        );
+        const quests = await transaction.getAllAsync<{ id: number; kind: QuestKind; title: string; detail: string }>(
+          'SELECT id, kind, title, detail FROM quests',
+        );
+        for (const quest of quests) {
+          await transaction.runAsync('UPDATE quests SET completion_type = ? WHERE id = ?',
+            deriveCompletionType(quest.kind, quest.title, quest.detail), quest.id);
+        }
       }
+      await transaction.execAsync("ALTER TABLE goals ADD COLUMN start_date TEXT NOT NULL DEFAULT ''");
     }
     await transaction.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   });

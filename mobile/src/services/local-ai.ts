@@ -21,6 +21,7 @@ export type AiPlanRequest = {
   abilityNote: string;
   dailyMinutes: number;
   deadline: string;
+  startDate?: string;
   conversation?: string[];
   previousPlan?: AiPlanDraft;
 };

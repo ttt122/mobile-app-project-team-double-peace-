@@ -18,6 +18,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { useLifeBank as useStore } from '@/features/life-bank/state';
 import { Field } from '@/features/life-bank/ui';
+import { goalPeriodLabel, type GoalPeriod } from '@/services/date';
 import type { LifeBankState } from '@/services/life-bank';
 import {
   goalChatHistoryLimit, requestLocalAiPlan, requestLocalAiQuestion,
@@ -26,6 +27,7 @@ import {
 import { colors, layout } from '@/theme/tokens';
 
 import { GoalChatPlan } from './goal-chat-plan';
+import { GoalPeriodCalendar } from './goal-period-calendar';
 import { Icon } from './icons';
 import { Press } from './interactions';
 import { MotionInput } from './motion';
@@ -90,21 +92,12 @@ export function GoalChatLauncher({ label = '目標を追加' }: { label?: string
 }
 
 type Message = { role: 'ai' | 'user'; text: string };
-type Phase = 'title' | 'deadline' | 'connect' | 'answer' | 'review';
+type Phase = 'title' | 'period' | 'connect' | 'answer' | 'review';
 type Request = { kind: 'question' | 'plan'; input: AiPlanRequest };
 const initialMessages: Message[] = [{ role: 'ai', text: 'どんな目標を達成したいですか？ まずは一言で教えてください。' }];
 const goalIdeas = ['家計簿アプリを作りたい', '運動を習慣にしたい', '資格の勉強を始めたい'];
-const skipDeadline = '期限は未定';
+const emptyPeriod: GoalPeriod = { startDate: '', deadline: '' };
 const skipQuestion = '今の内容で計画を作る';
-
-function readDeadline(value: string) {
-  if ([skipDeadline, '未定', 'なし'].includes(value)) return '';
-  const parts = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(value.normalize('NFKC'));
-  if (!parts) return null;
-  const date = `${parts[1]}-${parts[2].padStart(2, '0')}-${parts[3].padStart(2, '0')}`;
-  const parsed = new Date(`${date}T00:00:00Z`);
-  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ? null : date;
-}
 
 function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onCreated }: {
   visible: boolean; profile: LifeBankState['profile']; url: string; setUrl: (url: string) => void;
@@ -116,7 +109,7 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
   const [messages, setMessages] = useState(initialMessages);
   const [phase, setPhase] = useState<Phase>('title');
   const [title, setTitle] = useState('');
-  const [deadline, setDeadline] = useState('');
+  const [period, setPeriod] = useState(emptyPeriod);
   const [value, setValue] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [conversation, setConversation] = useState<string[]>([]);
@@ -129,7 +122,7 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
   const request = useRef<AbortController | null>(null);
   const saving = useRef(false);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const target = useRef<'end' | 'plan' | 'settings' | 'error' | null>(null);
+  const target = useRef<'end' | 'plan' | 'settings' | 'error' | 'calendar' | null>(null);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -138,15 +131,15 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
     setMessages(current => [...current, ...next]);
   }
 
-  function scrollToBlock(block: 'plan' | 'settings' | 'error', y: number) {
+  function scrollToBlock(block: 'plan' | 'settings' | 'error' | 'calendar', y: number) {
     if (target.current === block) {
       target.current = null;
       scroll.current?.scrollTo({ y, animated: !reducedMotion });
     }
   }
 
-  function baseInput(date: string): AiPlanRequest {
-    return { title, deadline: date, abilityNote: profile.abilityNote, dailyMinutes: profile.dailyMinutes };
+  function baseInput(dates: GoalPeriod): AiPlanRequest {
+    return { title, ...dates, abilityNote: profile.abilityNote, dailyMinutes: profile.dailyMinutes };
   }
 
   async function send(next: Request) {
@@ -194,35 +187,34 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
     }
   }
 
+  function selectPeriod(dates: GoalPeriod) {
+    setPeriod(dates);
+    addMessages({ role: 'user', text: goalPeriodLabel(dates) || '期間は未定' });
+    setPhase('connect');
+    const next: Request = { kind: 'question', input: baseInput(dates) };
+    if (token.trim()) void send(next);
+    else {
+      target.current = 'settings';
+      setFailed(next);
+      setSettingsOpen(true);
+    }
+  }
+
   function submit(text = value) {
     const answer = text.trim();
-    if (!answer || request.current || saving.current || phase === 'connect') return;
+    if (!answer || request.current || saving.current || phase === 'connect' || phase === 'period') return;
     setError('');
     if (phase === 'title') {
       setTitle(answer);
-      addMessages({ role: 'user', text: answer }, { role: 'ai', text: '期限はありますか？ 未定でも計画を作れます。' });
-      setPhase('deadline');
-    } else if (phase === 'deadline') {
-      const date = readDeadline(answer);
-      if (date === null) {
-        setError('期限は YYYY-MM-DD の形式で入力するか、「期限は未定」を選んでください。');
-        return;
-      }
-      setDeadline(date);
-      addMessages({ role: 'user', text: date || skipDeadline });
-      setPhase('connect');
-      const next: Request = { kind: 'question', input: baseInput(date) };
-      if (token.trim()) void send(next);
-      else {
-        target.current = 'settings';
-        setFailed(next);
-        setSettingsOpen(true);
-      }
+      Keyboard.dismiss();
+      addMessages({ role: 'user', text: answer }, { role: 'ai', text: 'いつからいつまで取り組みますか？ カレンダーで開始日と終了日を選んでください。' });
+      target.current = 'calendar';
+      setPhase('period');
     } else {
       const history = [...conversation, answer].slice(-goalChatHistoryLimit);
       setConversation(history);
       addMessages({ role: 'user', text: answer });
-      void send({ kind: 'plan', input: { ...baseInput(deadline), conversation: history, previousPlan: draft ?? undefined } });
+      void send({ kind: 'plan', input: { ...baseInput(period), conversation: history, previousPlan: draft ?? undefined } });
     }
     setValue('');
   }
@@ -232,7 +224,7 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
     saving.current = true;
     Keyboard.dismiss();
     try {
-      await run(api => api.createGoalFromAiPlan({ title, deadline }, draft), onCreated);
+      await run(api => api.createGoalFromAiPlan({ title, ...period }, draft), onCreated);
     } finally {
       saving.current = false;
     }
@@ -243,7 +235,7 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
     setMessages(initialMessages);
     setPhase('title');
     setTitle('');
-    setDeadline('');
+    setPeriod(emptyPeriod);
     setValue('');
     setDraft(null);
     setConversation([]);
@@ -258,12 +250,11 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
     onClose();
   }
 
-  const replies = phase === 'title' ? goalIdeas : phase === 'deadline' ? [skipDeadline]
+  const replies = phase === 'title' ? goalIdeas
     : phase === 'answer' && !pending && !failed ? [...new Set([...suggestions, skipQuestion])] : [];
-  const canType = phase !== 'connect' && !pending;
+  const canType = phase !== 'connect' && phase !== 'period' && !pending;
   const placeholder = phase === 'title' ? '例：自分で家計簿アプリを作る'
-    : phase === 'deadline' ? 'YYYY-MM-DD'
-      : phase === 'review' ? '計画への変更や希望を書く' : 'AIに回答する';
+    : phase === 'review' ? '計画への変更や希望を書く' : 'AIに回答する';
   const textColor = dark ? colors.dark.text : palette.ink;
   const accent = dark ? colors.dark.gold : palette.goldInk;
 
@@ -303,6 +294,9 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
                     style={[typography.body, { color: role === 'user' ? palette.surface : textColor }]}>{text}</Text>
                 </Animated.View>
               ))}
+              {phase === 'period' && <View onLayout={({ nativeEvent }) => scrollToBlock('calendar', nativeEvent.layout.y)}>
+                <GoalPeriodCalendar onApply={selectPeriod} onSkip={() => selectPeriod(emptyPeriod)} />
+              </View>}
               {phase === 'connect' && !pending &&
                 <Text style={[typography.small, { color: textColor }]}>AIと話すには、MacのローカルAIに接続します。</Text>}
               {settingsOpen && <View style={styles.connection}
@@ -329,11 +323,11 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
               </Press>}
               {draft && !pending && <View key={draftVersion}
                 onLayout={({ nativeEvent }) => scrollToBlock('plan', nativeEvent.layout.y)}>
-                <GoalChatPlan aiDraft={draft} setAiDraft={setDraft} disabled={!!pending || !!failed || busy}
+                <GoalChatPlan aiDraft={draft} setAiDraft={setDraft} period={goalPeriodLabel(period)} disabled={!!pending || !!failed || busy}
                   onSave={() => { void save(); }} />
               </View>}
             </ScrollView>
-            <View style={[styles.footer, dark && styles.footerDark]}>
+            {phase !== 'period' && <View style={[styles.footer, dark && styles.footerDark]}>
               {replies.length > 0 && <View style={styles.replies}>{replies.map(reply => (
                 <Press key={reply} style={[styles.chip, dark && styles.chipDark]} onPress={() => submit(reply)}>
                   <Text style={[styles.chipText, { color: accent }]}>{reply}</Text>
@@ -357,7 +351,7 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
                   <Icon name="settings" color={accent} size={19} />
                 </Press>}
               </View>
-            </View>
+            </View>}
           </Animated.View>
         </SafeAreaView>
       </KeyboardAvoidingView>

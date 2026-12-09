@@ -5,7 +5,7 @@ import { storeItems, type StoreItem } from '../constants/store-items.ts';
 import type { EnergyMode, Goal, GoalStatus, HealthSim, Profile, Purchase, Quest } from '../data/models';
 import { createRepositories } from '../data/repositories.ts';
 import { getBankSummary } from './bank.ts';
-import { dateIndex, localDate } from './date.ts';
+import { dateIndex, isDateKey, localDate, type GoalPeriod } from './date.ts';
 import { reachedHealthQuests } from './health.ts';
 import { buildAiBreakdown, buildBreakdown, isIndependentAiGoal, nextAction, pickGoalQuests, resolveCategory } from './plans.ts';
 import { validateAiPlan, type AiPlanDraft } from './local-ai.ts';
@@ -15,7 +15,7 @@ type Repositories = ReturnType<typeof createRepositories>;
 type Database = Pick<SQLiteDatabase, 'withExclusiveTransactionAsync'>;
 type DateProvider = () => Date;
 export type ProfileInput = { name: string; abilityNote: string; dailyMinutes: string };
-export type GoalInput = { title: string; category: string; deadline: string };
+export type GoalInput = { title: string; category: string; deadline: string; startDate?: string };
 export type QuestInput = { title: string; minutes: string; reward: string; goalId: number | null };
 export type GoalProgress = { total: number; done: number; earned: number; percent: number };
 export type Deposit = { amount: number; title: string };
@@ -104,11 +104,16 @@ async function readHealthSim(repo: Repositories, date: string): Promise<HealthSi
   return { steps: saved.steps, runKm: saved.runKm, sleepHours: saved.sleepHours };
 }
 
-function validDeadline(value: string): boolean {
-  if (value === '') return true;
-  const date = new Date(`${value}T00:00:00Z`);
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(date.getTime())
-    && date.toISOString().slice(0, 10) === value;
+function readGoalPeriod(input: Pick<GoalInput, 'startDate' | 'deadline'>): GoalPeriod {
+  const startDate = input.startDate?.trim() ?? '';
+  const deadline = input.deadline.trim();
+  if ((startDate && !isDateKey(startDate)) || (deadline && !isDateKey(deadline))) {
+    throw new LifeBankInputError('開始日と終了日は実在する日付を指定してください。');
+  }
+  if (startDate && deadline && startDate > deadline) {
+    throw new LifeBankInputError('終了日は開始日以降に設定してください。');
+  }
+  return { startDate, deadline };
 }
 
 async function addBatch(
@@ -355,27 +360,23 @@ export function createLifeBankService(
       if (!title || title.length > 80) {
         throw new LifeBankInputError('目標タイトルを1〜80文字で入力してください。');
       }
-      const deadline = input.deadline.trim();
-      if (!validDeadline(deadline)) {
-        throw new LifeBankInputError('期限は実在する日付を YYYY-MM-DD の形式で入力してください。');
-      }
+      const period = readGoalPeriod(input);
       const category = resolveCategory(input.category);
       const profile = (await repo.profile.get()) ?? defaultProfile;
       const breakdown = buildBreakdown(title, category, profile.abilityNote);
       const createdAt = now.getTime();
       const serialized = JSON.stringify(breakdown);
       const { lastInsertRowId: id } = await repo.goals.create({
-        title, category, deadline, breakdown: serialized, createdAt,
+        title, category, ...period, breakdown: serialized, createdAt,
       });
       await addBatch(repo, { id, category, breakdown: serialized }, profile.dailyMinutes, localDate(now), createdAt, 0, energyMode);
       return id;
     }),
 
-    createGoalFromAiPlan: (input: Pick<GoalInput, 'title' | 'deadline'>, proposal: AiPlanDraft) => transact(async (repo, now) => {
+    createGoalFromAiPlan: (input: Pick<GoalInput, 'title' | 'startDate' | 'deadline'>, proposal: AiPlanDraft) => transact(async (repo, now) => {
       const title = input.title.trim();
       if (!title || title.length > 80) throw new LifeBankInputError('目標タイトルを1〜80文字で入力してください。');
-      const deadline = input.deadline.trim();
-      if (!validDeadline(deadline)) throw new LifeBankInputError('期限は実在する日付を YYYY-MM-DD の形式で入力してください。');
+      const period = readGoalPeriod(input);
       const category = 'その他' as const; // 既存DBの必須列。生成内容には使用しない。
       let draft: AiPlanDraft;
       try { draft = validateAiPlan(proposal); }
@@ -383,7 +384,7 @@ export function createLifeBankService(
       const profile = (await repo.profile.get()) ?? defaultProfile;
       const breakdown = JSON.stringify(buildAiBreakdown(title, profile.abilityNote, draft));
       const createdAt = now.getTime();
-      const { lastInsertRowId: id } = await repo.goals.create({ title, category, deadline, breakdown, createdAt });
+      const { lastInsertRowId: id } = await repo.goals.create({ title, category, ...period, breakdown, createdAt });
       await addBatch(repo, { id, category, breakdown }, profile.dailyMinutes, localDate(now), createdAt, 0, energyMode);
       return id;
     }),

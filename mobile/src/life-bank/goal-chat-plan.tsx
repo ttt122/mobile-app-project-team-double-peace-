@@ -6,9 +6,10 @@ import { aiQuestSlots, type AiPlanDraft } from '@/services/local-ai';
 
 import { formatYen } from './overview';
 
-export function GoalChatPlan({ aiDraft, setAiDraft, disabled, onSave }: {
+export function GoalChatPlan({ aiDraft, setAiDraft, period, disabled, onSave }: {
   aiDraft: AiPlanDraft;
   setAiDraft: Dispatch<SetStateAction<AiPlanDraft | null>>;
+  period: string;
   disabled: boolean;
   onSave: () => void;
 }) {
@@ -42,6 +43,7 @@ export function GoalChatPlan({ aiDraft, setAiDraft, disabled, onSave }: {
   return (
     <Card>
       <Copy variant="sm" style={styles.bold}>AIの計画案を確認してください</Copy>
+      {!!period && <Copy variant="sm">目標期間 {period}</Copy>}
       <Copy variant="xs" muted>所要時間・報酬・ミッション種別は既存の規則で決まります。</Copy>
       {editAi ? <Field label="達成の判定基準" value={aiDraft.successCriterion}
           onChangeText={value => updateAiGuidance('successCriterion', value)} maxLength={160} multiline />

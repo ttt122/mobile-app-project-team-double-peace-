@@ -11,6 +11,7 @@ type NewQuest = Omit<Quest, 'id' | 'status' | 'completedAt' | 'targetKm' | 'comp
 const questColumns = `id, goal_id AS goalId, title, detail, skill, minutes, reward, kind, energy,
   completion_type AS completionType, target_km AS targetKm, status, quest_date AS questDate,
   created_at AS createdAt, completed_at AS completedAt`;
+const goalColumns = 'id, title, category, start_date AS startDate, deadline, status, breakdown, created_at AS createdAt';
 
 export function createRepositories(db: QueryConnection) {
   return {
@@ -36,15 +37,16 @@ export function createRepositories(db: QueryConnection) {
     },
     goals: {
       list: () => db.getAllAsync<Goal>(
-        'SELECT id, title, category, deadline, status, breakdown, created_at AS createdAt FROM goals ORDER BY id',
+        `SELECT ${goalColumns} FROM goals ORDER BY id`,
       ),
       find: (id: number) => db.getFirstAsync<Goal>(
-        'SELECT id, title, category, deadline, status, breakdown, created_at AS createdAt FROM goals WHERE id = ?', id,
+        `SELECT ${goalColumns} FROM goals WHERE id = ?`, id,
       ),
-      create: ({ title, category, deadline, breakdown, createdAt }: Omit<Goal, 'id' | 'status'>) =>
+      create: ({ title, category, startDate = '', deadline, breakdown, createdAt }:
+        Omit<Goal, 'id' | 'status' | 'startDate'> & { startDate?: string }) =>
         db.runAsync(
-          'INSERT INTO goals (title, category, deadline, breakdown, created_at) VALUES (?, ?, ?, ?, ?)',
-          title, category, deadline, breakdown, createdAt,
+          'INSERT INTO goals (title, category, start_date, deadline, breakdown, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          title, category, startDate, deadline, breakdown, createdAt,
         ),
       setStatus: (id: number, status: GoalStatus) =>
         db.runAsync('UPDATE goals SET status = ? WHERE id = ?', status, id),

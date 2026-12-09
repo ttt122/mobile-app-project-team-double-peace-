@@ -111,6 +111,7 @@ test('v1 database migrates completion types without deleting existing account ro
   t.after(() => db.close());
   await db.execAsync(`
     CREATE TABLE quests (id INTEGER PRIMARY KEY, title TEXT, detail TEXT, kind TEXT);
+    CREATE TABLE goals (id INTEGER PRIMARY KEY);
     CREATE TABLE profile (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE transactions (id INTEGER PRIMARY KEY, amount INTEGER);
     INSERT INTO profile VALUES (1, 'legacy');
@@ -125,5 +126,5 @@ test('v1 database migrates completion types without deleting existing account ro
     ['duration', 'instant', 'distance']);
   assert.equal((await db.getFirstAsync('SELECT name FROM profile')).name, 'legacy');
   assert.equal((await db.getFirstAsync('SELECT amount FROM transactions')).amount, 80);
-  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 2);
+  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 3);
 });

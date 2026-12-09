@@ -65,7 +65,8 @@ test('goal chat requests a question, carries answers into revisions, and keeps t
   const input = { title: '家計簿アプリ', abilityNote: '', dailyMinutes: 30, deadline: '' };
   const question = await requestLocalAiQuestion(url, 'test-code', input);
   assert.deepEqual(question.suggestions, ['毎日の買い物']);
-  const revision = { ...input, conversation: [question.question, '毎日の買い物'], previousPlan: proposal };
+  const revision = { ...input, startDate: '2026-12-10', deadline: '2026-12-31',
+    conversation: [question.question, '毎日の買い物'], previousPlan: proposal };
   assert.deepEqual(await requestLocalAiPlan(url, 'test-code', revision), proposal);
   assert.deepEqual(requests, [
     { path: '/goal-question', token: 'test-code', data: input },
@@ -89,9 +90,17 @@ test('approved goal-specific plan persists independent skills and missions with 
   let date = new Date(2026, 11, 8, 12);
   const api = createLifeBankService(db, () => date);
   await api.saveProfile({ name: '利用者', abilityNote: '初心者', dailyMinutes: '60' });
-  const id = await api.createGoalFromAiPlan({ title: '家計アプリを完成させる', deadline: '' }, proposal);
+  const dates = { startDate: '2026-12-10', deadline: '2027-01-05' };
+  await assert.rejects(api.createGoalFromAiPlan({ title: '不正な期間', ...dates, startDate: '2027-01-06' }, proposal),
+    LifeBankInputError);
+  await assert.rejects(api.createGoalFromAiPlan({ title: '存在しない日', ...dates, startDate: '2026-12-32' }, proposal),
+    LifeBankInputError);
+  const id = await api.createGoalFromAiPlan({ title: '家計アプリを完成させる', ...dates }, proposal);
   let state = await api.load();
   const goal = state.goals.find((entry) => entry.id === id);
+  assert.equal(state.goals.length, 1);
+  assert.equal(goal.startDate, dates.startDate);
+  assert.equal(goal.deadline, dates.deadline);
   const breakdown = JSON.parse(goal.breakdown);
   assert.equal(goal.category, 'その他'); // 旧DBの必須列。計画内容の選択には使わない。
   assert.equal(isIndependentAiGoal(goal), true);

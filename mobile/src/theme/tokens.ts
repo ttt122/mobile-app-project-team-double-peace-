@@ -1,15 +1,17 @@
 export const colors = {
   light: {
-    bg: '#efeee8',
+    bg: '#ffffff',
     surface: '#ffffff',
-    'surface-2': '#f6f5ee',
-    text: '#1b1b16',
-    dim: '#8b8b80',
-    border: '#e6e4d8',
+    'surface-2': '#f7f7f7',
+    text: '#171717',
+    dim: '#666666',
+    border: '#e5e5e5',
     accent: '#0b8a5f',
-    gold: '#9a8a56',
-    'gold-soft': '#efead6',
-    navy: '#171713',
+    gold: '#b5a06a',
+    'gold-ink': '#80683a',
+    'gold-line': '#d9cfb3',
+    'gold-soft': '#f4f0e5',
+    navy: '#171717',
     'navy-2': '#26261f',
     'olive-1': '#d9cea4',
     'olive-2': '#a99b6b',
@@ -26,7 +28,7 @@ export const colors = {
     'olive-2': '#574e33',
     'olive-3': '#453e29',
   },
-  donut: ['#9a8a56', '#12b76a', '#2fb3a6', '#d9cea4', '#7a9e7e', '#c2b078', '#5b8def', '#b5654d'],
+  donut: ['#b5a06a', '#12b76a', '#2fb3a6', '#d9cea4', '#7a9e7e', '#c2b078', '#5b8def', '#b5654d'],
 } as const;
 
 export const fontFamily = {
@@ -55,7 +57,7 @@ export const componentSizes = {
   donut: { height: 176, width: 176 },
 } as const;
 
-export const layout = { maxWidth: 430, outerBackground: { light: '#e3e2d8', dark: '#000000' } } as const;
+export const layout = { maxWidth: 430, outerBackground: { light: '#f7f7f7', dark: '#000000' } } as const;
 export const spacing = { unit: 4 } as const;
 export const radius = { base: 20, sheetTop: 24 } as const;
 export const gradient = { passbookCard: { angle: 160, locations: [0, 0.55, 1] } } as const;

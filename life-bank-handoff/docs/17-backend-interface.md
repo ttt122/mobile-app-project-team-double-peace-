@@ -450,7 +450,7 @@ const state = await api.load();
 
 `completeQuest` は時間型に `MissionCompletionError.code='timer-required'`、距離型に `distance-required` を返す。時間型を完了する唯一のサービス経路は `startFocusTimer(id)` → `getFocusTimer()` / `pauseFocusTimer(id)` / `resumeFocusTimer(id)` → `canComplete=true` の後に `completeFocusTimer(id)`。開始・停止・再開・読取では報酬なし。`discardFocusTimer(id)` は一致する試行を破棄して `true`、一致しなければ `false`。取消後の古い ID では完了不可。同じミッションを再試行すると0秒から始まる。画面は破棄前に「ミッションを中止しますか？」の確認を出し、続行を安全な既定にする。ダイアログを閉じるだけでは `discardFocusTimer` を呼ばない。取消後は `getFocusTimer()` と `load()` で更新する。
 
-2分の行経路は `startTwoMinute(parentId)` の派生 ID でタイマーを開始し、120秒の有効経過後 `completeFocusTimer(id)`。タイマー内経路は親のタイマー ID で120秒後 `completeFocusTimer(id,'two-minute')`。どちらも派生 `start2` に¥30だけ入金し、元行は未完了。2分未満は `FocusTimerError.code='timer-ineligible'`。他のエラーは `timer-open`、`quest-ineligible`、`timer-clock-unavailable`。端末時計を進めても本番単調時計の有効経過は短縮されない。明示停止中は加算されず、背景中は単調時計が進んだ分だけ加算される。サービス再生成・プロセス終了ではタイマーを失い、未完了の報酬はない。テスト `timer-mandatory.test.cjs` は境界、取消、重複、別領域、v1 移行を注入時計で確認。
+2分の行経路は `startTwoMinute(parentId)` の派生 ID でタイマーを開始し、120秒の有効経過後 `completeFocusTimer(id)`。タイマー内経路は親のタイマー ID で120秒後 `completeFocusTimer(id,'two-minute')`。どちらも派生 `start2` に¥30だけ入金し、元行は未完了。2分未満は `FocusTimerError.code='timer-ineligible'`。他のエラーは `timer-open`、`quest-ineligible`、`timer-clock-unavailable`。端末時計を進めても本番単調時計の有効経過は短縮されない。明示停止中は加算されず、背景中は単調時計が進んだ分だけ加算される。サービス再生成・プロセス終了後は v5 の保存地点から一時停止で復元する（§17）。確認できない経過時間を追加しない。テスト `timer-mandatory.test.cjs` は境界、取消、重複、別領域、v1 移行を注入時計で確認。
 
 ```ts
 type FirstStep =
@@ -485,7 +485,7 @@ resetDemo(): Promise<void>
 
 `seedDemo` は現在の領域で目標が1件でもあれば完全な無操作で `{created:false}`。0件なら `samples/goals.json` の表示名・能力メモ・45分を未設定プロフィールにのみ保存し、同ファイルの目標を作る。既存プロフィールがあれば上書きせず、その能力メモと利用可能時間を使う。分解文・初回ミッションは最新正本 `plans.json` と同じ `buildBreakdown` / `pickQuests`、当日シフト・通常モードで生成。プロフィール・目標・行は1排他トランザクションで、二重呼びと途中失敗は重複・部分保存なし。金銭台帳は作らない。成功時は `{created:true}` を返し、画面は `load()` で再取得する。入力引数なし。SQLite 失敗は元のエラーで reject。
 
-`resetDemo` は現在のサービスが開いた **1領域だけ** の `profile`、`goals`、`quests`、`transactions`、`purchases`、`health_sim` と当該 AUTOINCREMENT 採番履歴を1排他トランザクションで削除する。成功後にメモリタイマーを破棄し、エネルギーモードを `normal` に戻す。失敗はロールバックし、タイマーも維持。認証セッションと他領域の DB は変更しない。引数なし・戻り値なし。画面側は必ず2段階確認の最終確認後だけ呼び、取消時は呼ばない。完了後 `load()` すると目標・ミッション・履歴・所有が空、残高と疑似健康が0。テスト `phase6.test.cjs` は T-27/T-28 の正本内容、同時実行、ロールバック、再開、領域分離を検証。
+`resetDemo` は現在のサービスが開いた **1領域だけ** の `profile`、`goals`、`quests`、`transactions`、`purchases`、`health_sim` と v5 のランク・計測5表、当該 AUTOINCREMENT 採番履歴を1排他トランザクションで削除する。成功後にメモリタイマーを破棄し、エネルギーモードを `normal` に戻す。失敗はロールバックし、タイマーも維持。認証セッションと他領域の DB は変更しない。引数なし・戻り値なし。画面側は必ず2段階確認の最終確認後だけ呼び、取消時は呼ばない。完了後 `load()` すると目標・ミッション・履歴・所有が空、残高と疑似健康が0。テスト `phase6.test.cjs` は T-27/T-28 の正本内容、同時実行、ロールバック、再開、領域分離を検証。
 
 ```ts
 const result = await api.seedDemo();
@@ -534,3 +534,14 @@ Mac側のOllamaがJSON形式を崩した場合は、同じ入力で温度0の再
 `createGoalFromAiPlan` は `createGoal` と同じタイトル・期限検証を行い、案を再検証する。無効なら `LifeBankInputError`、DB失敗は元エラーでreject。承認済みの5文は `breakdown.levels[2..6]`、技能は `breakdown.skills`（前提なし）、ミッションは `breakdown.questTemplates` に保存し、`generatedBy='MacのローカルAI'`。DB必須列の `category` は互換値 `その他` とするが、AIへの入力にも計画・ミッションの選定にも使わない。目標一覧では `AI計画` と表示する。報酬・分数・kind・energy・完了方式は `mobile/src/constants/ai-quest-slots.json` の固定表からのみ決まり、AIが選ぶのはroleと文面・対応スキル・件数・順序。focus roleは30分タイマー必須。最初の当日バッチを同一トランザクションで作成し、翌日以降は保存済みテンプレートと既存の予算・ローテーション規則を使う。休息モードは従来の休息テンプレートを使う。旧AI目標の `questCopy` 形式も引き続き読み取る。ログアウト/利用者切替時に旧利用者の案を承認しない。
 
 実機のHTTP接続はiOS/Androidとネットワーク設定に依存するため端末確認が必要。接続コードはローカルデモ用であり、公開サーバーの認証方式ではない。
+
+## 17. バーチャル会員ランクと計測（SQLite v5）
+
+`load()` の `membership: MembershipSnapshot` は、現在ランク、架空会員番号の末尾4文字、次ランクと必要件数・分数、累計達成数・計測時間（ms）、当月獲得報酬・維持額・不足額・期限（YYYY-MM-DD）、維持状態、再取得条件、未通知の最新ランク変更を返す。ランクと会員証に決済機能はない。しきい値は `mobile/src/constants/membership.ts` に集約し、適用したルールの版を月次評価と変更履歴に保存する。
+
+- 成功したミッション報酬の一意な台帳行と `mission_activity` を同じ排他トランザクションで記録する。重複、手動入金、出金、無効化した記録を除外する。現行 v5 に取消・返金操作はないが、将来の無効化は `voided` で除外できる。移行後に目標を削除しても、確定済み報酬の記録は維持する。
+- v1〜v3 の履歴は、完了済みミッションと台帳の参照キー・報酬額・記録時刻が一致する行を引き継ぐ。削除済み等で照合できない古い行はランクに算入せず、残高と明細には残す。既存計測時間の補完はしない。ランク導入時は CLASSIC から開始し、導入前の月を遡って降格しない。
+- JST の各月をアプリの読込・復帰・完了イベント時に評価し、`membership_months` の月キーで重複を防ぐ。昇格月は猶予とし、最初の義務は翌月から発生する。評価前に何か月空いても古い月から処理する。降格後は次ランクの累計条件に加え、その月の新しい完了と、その報酬による次ランクの維持額が必要になる。
+- `claimMembershipChange(id: number): Promise<boolean>` は通知を一度だけ取得する。同一IDの再取得は `false`。まとめて月次評価した場合は最新の通知を表示し、古い通知は履歴に残す。
+- `getFocusTimer(): Promise<FocusTimerSnapshot | null>` はアクティブなミッション本体を `mission: Quest` として返す。永続化用の `mission_timer` は利用者のDBにつき1行。プロセス内では従来の単調時計を使用し、読取時は約5秒間隔で経過を記録する。`checkpointFocusTimer(): Promise<void>` はバックグラウンド移行に使用する即時保存。プロセス終了からの復帰では有効な保存地点の時間を一時停止で復元し、完了済みの計測は達成待ちで復元する。プロセス不在時間は加算しない。既存の2分派生経路は120秒だけを記録する。
+- SQLite失敗は reject。明示的なリセットは選択中の利用者のランク・履歴・計測のみを従来の6表とともに初期化する。認証・他領域・クラウド同期設定はそのまま。

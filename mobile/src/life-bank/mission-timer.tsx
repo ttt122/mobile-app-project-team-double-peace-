@@ -42,7 +42,7 @@ const errorMessages = {
 };
 
 export function MissionTimerProvider({ children }: PropsWithChildren) {
-  const { read, run, busy } = useService();
+  const { read, run, busy, status } = useService();
   const { overview, demo, notifyCompletion } = useLifeBank();
   const [timer, setTimer] = useState<FocusTimerSnapshot | null>(null);
   const [originId, setOriginId] = useState<number | null>(null);
@@ -68,11 +68,14 @@ export function MissionTimerProvider({ children }: PropsWithChildren) {
   }, [read]);
 
   useEffect(() => {
-    if (demo) return;
+    if (demo || status !== 'ready') return;
     const initial = setTimeout(() => { void syncTimer(); }, 0);
-    const foreground = AppState.addEventListener('change', state => { if (state === 'active') void syncTimer(); });
+    const foreground = AppState.addEventListener('change', state => {
+      if (state === 'active') void syncTimer();
+      else if (state === 'background') void read(api => api.checkpointFocusTimer()).catch(() => {});
+    });
     return () => { clearTimeout(initial); foreground.remove(); };
-  }, [demo, syncTimer]);
+  }, [demo, read, status, syncTimer]);
 
   const running = timer?.status === 'running';
   useEffect(() => {
@@ -181,14 +184,14 @@ export function MissionTimerProvider({ children }: PropsWithChildren) {
 
   const candidates = overview?.quests.filter(quest => quest.completionType === 'duration' &&
     (quest.status === 'todo' || quest.status === 'active')) ?? [];
-  const missionTitle = overview?.quests.find(quest => quest.id === timer?.questId)?.title || title || '進行中のミッション';
+  const missionTitle = overview?.quests.find(quest => quest.id === timer?.questId)?.title || timer?.mission.title || title || '進行中のミッション';
   const disabled = pending || busy;
 
   return (
     <TimerContext.Provider value={{
       start: (mission, twoMinute = false) => begin(mission, twoMinute, true),
       startInline: (mission, twoMinute = false) => begin(mission, twoMinute, false),
-      open, pending: disabled, active: Boolean(timer), snapshot: timer, originId, activeMission,
+      open, pending: disabled, active: Boolean(timer), snapshot: timer, originId: originId ?? timer?.questId ?? null, activeMission: activeMission ?? timer?.mission ?? null,
       title: missionTitle, error,
       deposit, depositForId, sync: syncTimer, pause, resume, finish, discard,
     }}>

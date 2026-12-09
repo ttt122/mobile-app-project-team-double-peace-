@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import sample from '../../../life-bank-handoff/samples/goals.json' with { type: 'json' };
 
+import { maxMissionMinutes } from '../constants/membership.ts';
 import { storeItems, type StoreItem } from '../constants/store-items.ts';
 import type { EnergyMode, Goal, GoalStatus, HealthSim, Profile, Purchase, Quest } from '../data/models';
 import { createRepositories } from '../data/repositories.ts';
@@ -9,6 +10,7 @@ import { dateIndex, isDateKey, localDate, type GoalPeriod } from './date.ts';
 import { reachedHealthQuests } from './health.ts';
 import { buildAiBreakdown, buildBreakdown, isIndependentAiGoal, nextAction, pickGoalQuests, resolveCategory } from './plans.ts';
 import { validateAiPlan, type AiPlanDraft } from './local-ai.ts';
+import { evaluateMembership, readMembership, recordMembershipCompletion } from './membership.ts';
 import { getGoalSkills } from './skills.ts';
 
 type Repositories = ReturnType<typeof createRepositories>;
@@ -39,6 +41,7 @@ export type TimerCompletion = 'full' | 'two-minute';
 export type FocusTimerSnapshot = {
   id: symbol;
   questId: number;
+  mission: Quest;
   status: 'running' | 'paused' | 'elapsed';
   totalSeconds: number;
   elapsedSeconds: number;
@@ -49,6 +52,9 @@ export type FocusTimerSnapshot = {
 
 type FocusTimer = {
   id: symbol;
+  key: string;
+  revision: number;
+  savedMs: number;
   quest: Quest;
   paused: boolean;
   elapsedMs: number;
@@ -169,29 +175,33 @@ async function deriveTwoMinute(repo: Repositories, quest: Quest, now: Date): Pro
   return derived;
 }
 
-async function depositQuest(repo: Repositories, quest: Quest, now: Date): Promise<Deposit | null> {
+async function depositQuest(repo: Repositories, quest: Quest, now: Date, durationMs = 0): Promise<Deposit | null> {
   if (!Number.isSafeInteger(quest.reward) || quest.reward <= 0) {
     throw new LifeBankInputError('報酬額が不正です。');
   }
   const goal = quest.goalId === null ? null : await repo.goals.find(quest.goalId);
   const createdAt = now.getTime();
+  const membership = await evaluateMembership(repo.membership, now);
+  const refKey = `quest:${quest.id}:complete`;
   const deposited = await repo.transactions.append({
-    refKey: `quest:${quest.id}:complete`, type: 'deposit', amount: quest.reward,
+    refKey, type: 'deposit', amount: quest.reward,
     label: quest.title, category: goal ? isIndependentAiGoal(goal) ? 'AI計画' : goal.category : '', createdAt,
   });
   await repo.quests.setStatus(quest.id, 'done', createdAt);
+  if (deposited) await recordMembershipCompletion(repo.membership, membership, refKey, durationMs, now);
   return deposited ? { amount: quest.reward, title: quest.title } : null;
 }
 
 function observeTimer(timer: FocusTimer, now: number): FocusTimerSnapshot {
   const totalMs = timer.quest.minutes * 60_000;
+  if (!Number.isFinite(now)) throw new FocusTimerError('timer-clock-unavailable');
   if (!timer.paused) {
     timer.elapsedMs = Math.min(totalMs, timer.elapsedMs + Math.max(0, now - timer.observedAt));
     timer.observedAt = Math.max(timer.observedAt, now);
   }
   const canComplete = timer.elapsedMs === totalMs;
   return {
-    id: timer.id, questId: timer.quest.id,
+    id: timer.id, questId: timer.quest.id, mission: timer.quest,
     status: canComplete ? 'elapsed' : timer.paused ? 'paused' : 'running',
     totalSeconds: totalMs / 1_000,
     elapsedSeconds: Math.floor(timer.elapsedMs / 1_000),
@@ -237,21 +247,58 @@ export function createLifeBankService(
     return enqueue(() => inTransaction(work));
   }
 
+  async function checkpoint(repo: Repositories, active: FocusTimer) {
+    const elapsed = Math.floor(active.elapsedMs);
+    await repo.missionTimer.checkpoint(active.key, elapsed, active.paused);
+    active.revision += 1;
+    active.savedMs = elapsed;
+  }
+
+  function validTimerQuest(quest: Quest | null): quest is Quest {
+    return isOpenQuest(quest) && quest.completionType !== 'distance'
+      && Number.isSafeInteger(quest.minutes) && quest.minutes >= 1 && quest.minutes <= maxMissionMinutes;
+  }
+
+  async function currentTimer(repo: Repositories): Promise<FocusTimer | null> {
+    const saved = await repo.missionTimer.get();
+    if (!saved) {
+      timer = null;
+      return null;
+    }
+    if (timer?.key === saved.key && timer.revision === saved.revision) return timer;
+    const quest = await repo.quests.find(saved.questId);
+    if (!validTimerQuest(quest) || !(await hasActiveGoal(repo, quest))) {
+      await repo.missionTimer.clear(saved.key);
+      timer = null;
+      return null;
+    }
+    // Across service restarts there is no trustworthy monotonic interval.
+    // Restore the checkpoint without crediting time while the process was gone.
+    timer = { key: saved.key, id: timer?.key === saved.key ? timer.id : Symbol(), quest,
+      revision: saved.revision, savedMs: saved.elapsedMs,
+      paused: true, elapsedMs: Math.min(saved.elapsedMs, quest.minutes * 60_000), observedAt: elapsedClock() };
+    if (!saved.paused || timer.elapsedMs !== saved.elapsedMs) await checkpoint(repo, timer);
+    return timer;
+  }
+
   function changePause(id: symbol, paused: boolean): Promise<FocusTimerSnapshot | null> {
-    return enqueue(() => {
-      if (!timer || timer.id !== id) return null;
+    return transact(async (repo) => {
+      const active = await currentTimer(repo);
+      if (!active || active.id !== id) return null;
       const now = elapsedClock();
-      const snapshot = observeTimer(timer, now);
-      if (snapshot.canComplete || timer.paused === paused) return snapshot;
-      timer.paused = paused;
-      if (!paused) timer.observedAt = Math.max(timer.observedAt, now);
-      return observeTimer(timer, now);
+      const snapshot = observeTimer(active, now);
+      if (snapshot.canComplete || active.paused === paused) return snapshot;
+      const updated = { ...active, paused, observedAt: Math.max(active.observedAt, now) };
+      await checkpoint(repo, updated);
+      timer = updated;
+      return observeTimer(updated, now);
     });
   }
 
   return {
     dispose: () => { disposed = true; timer = null; },
     load: () => transact(async (repo, now) => {
+      const membership = await readMembership(repo.membership, now);
       const profile = (await repo.profile.get()) ?? defaultProfile;
       const goals = await repo.goals.list();
       await generateToday(repo, goals, profile.dailyMinutes, now, energyMode);
@@ -264,7 +311,7 @@ export function createLifeBankService(
           [goalId, { total, done, earned, percent: Math.round(done / total * 100) }]),
       );
       return {
-        date, profile, quests, energyMode,
+        date, profile, quests, energyMode, membership,
         goals: goals.map((goal) => ({
           ...goal, progress: progress.get(goal.id) ?? { total: 0, done: 0, earned: 0, percent: 0 },
         })),
@@ -275,6 +322,8 @@ export function createLifeBankService(
         health: await readHealthSim(repo, date),
       };
     }),
+
+    claimMembershipChange: (id: number) => transact(repo => repo.membership.claimChange(id)),
 
     getBankSummary: () => transact(getBankSummary),
 
@@ -288,7 +337,8 @@ export function createLifeBankService(
       await generateToday(repo, goals, profile.dailyMinutes, now, energyMode);
       const goalById = new Map(goals.map((goal) => [goal.id, goal]));
       const date = localDate(now);
-      const activeTimer = timer && await repo.quests.find(timer.quest.id);
+      const current = await currentTimer(repo);
+      const activeTimer = current && await repo.quests.find(current.quest.id);
       const candidates = activeTimer && isOpenQuest(activeTimer)
         ? [activeTimer]
         : await repo.quests.listForDate(date);
@@ -518,48 +568,68 @@ export function createLifeBankService(
       return deriveTwoMinute(repo, quest, now);
     }),
 
-    startFocusTimer: (questId: number) => enqueue(async () => {
-      if (timer) throw new FocusTimerError('timer-open');
-      const quest = await inTransaction(async (repo) => {
-        const found = await repo.quests.find(questId);
-        return found && await hasActiveGoal(repo, found) ? found : null;
-      });
-      if (!isOpenQuest(quest) || quest.completionType === 'distance'
-        || !Number.isSafeInteger(quest.minutes) || quest.minutes < 1) {
+    startFocusTimer: (questId: number) => transact(async (repo) => {
+      if (await currentTimer(repo)) throw new FocusTimerError('timer-open');
+      const quest = await repo.quests.find(questId);
+      if (!validTimerQuest(quest) || !(await hasActiveGoal(repo, quest))) {
         throw new FocusTimerError('quest-ineligible');
       }
       const now = elapsedClock();
-      timer = { id: Symbol(), quest, paused: false, elapsedMs: 0, observedAt: now };
+      await repo.missionTimer.start(questId);
+      const saved = await repo.missionTimer.get();
+      if (!saved) throw new Error('SQLite did not return the mission timer');
+      timer = { id: Symbol(), key: saved.key, revision: saved.revision, savedMs: 0,
+        quest, paused: false, elapsedMs: 0, observedAt: now };
       return observeTimer(timer, now);
     }),
 
-    getFocusTimer: () => enqueue(() => timer ? observeTimer(timer, elapsedClock()) : null),
+    getFocusTimer: () => transact(async (repo) => {
+      const active = await currentTimer(repo);
+      if (!active) return null;
+      const snapshot = observeTimer(active, elapsedClock());
+      const delta = Math.floor(active.elapsedMs) - active.savedMs;
+      if (delta >= 5_000 || (snapshot.canComplete && delta > 0)) await checkpoint(repo, active);
+      return snapshot;
+    }),
+    checkpointFocusTimer: () => transact(async (repo) => {
+      const active = await currentTimer(repo);
+      if (!active || active.paused) return;
+      observeTimer(active, elapsedClock());
+      if (Math.floor(active.elapsedMs) > active.savedMs) await checkpoint(repo, active);
+    }),
     pauseFocusTimer: (id: symbol) => changePause(id, true),
     resumeFocusTimer: (id: symbol) => changePause(id, false),
-    discardFocusTimer: (id: symbol) => enqueue(() => {
-      if (!timer || timer.id !== id) return false;
+    discardFocusTimer: (id: symbol) => transact(async (repo) => {
+      const active = await currentTimer(repo);
+      if (!active || active.id !== id) return false;
+      await repo.missionTimer.clear(active.key);
       timer = null;
       return true;
     }),
 
-    completeFocusTimer: (id: symbol, completion: TimerCompletion = 'full') => enqueue(async () => {
-      const active = timer;
+    completeFocusTimer: (id: symbol, completion: TimerCompletion = 'full') => transact(async (repo, now) => {
+      const active = await currentTimer(repo);
       if (!active || active.id !== id) return null;
       const snapshot = observeTimer(active, elapsedClock());
       const eligible = completion === 'full' ? snapshot.canComplete
         : completion === 'two-minute' && snapshot.canCompleteTwoMinute;
       if (!eligible) throw new FocusTimerError('timer-ineligible');
 
-      const deposit = await inTransaction(async (repo, now) => {
-        const quest = await repo.quests.find(active.quest.id);
-        if (!isOpenQuest(quest) || !(await hasActiveGoal(repo, quest))) return null;
-        if (completion === 'full') return depositQuest(repo, quest, now);
-        const derived = await deriveTwoMinute(repo, quest, now);
-        return isOpenQuest(derived) ? depositQuest(repo, derived, now) : null;
-      });
+      const quest = await repo.quests.find(active.quest.id);
+      let deposit = null;
+      if (validTimerQuest(quest) && await hasActiveGoal(repo, quest)) {
+        if (completion === 'full') {
+          deposit = await depositQuest(repo, quest, now, Math.floor(active.elapsedMs));
+        } else {
+          const derived = await deriveTwoMinute(repo, quest, now);
+          if (isOpenQuest(derived)) deposit = await depositQuest(repo, derived, now, 120_000);
+        }
+      }
+      await repo.missionTimer.clear(active.key);
       timer = null;
       return deposit;
     }),
+
   };
 }
 

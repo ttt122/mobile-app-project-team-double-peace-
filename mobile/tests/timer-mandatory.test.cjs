@@ -110,15 +110,15 @@ test('v1 database migrates completion types without deleting existing account ro
   const db = openDatabase();
   t.after(() => db.close());
   await db.execAsync(`
-    CREATE TABLE quests (id INTEGER PRIMARY KEY, title TEXT, detail TEXT, kind TEXT);
+    CREATE TABLE quests (id INTEGER PRIMARY KEY, title TEXT, detail TEXT, kind TEXT, status TEXT, reward INTEGER, completed_at INTEGER);
     CREATE TABLE goals (id INTEGER PRIMARY KEY);
     CREATE TABLE profile (id INTEGER PRIMARY KEY, name TEXT);
-    CREATE TABLE transactions (id INTEGER PRIMARY KEY, amount INTEGER);
+    CREATE TABLE transactions (id INTEGER PRIMARY KEY, amount INTEGER, ref_key TEXT, type TEXT, created_at INTEGER);
     INSERT INTO profile VALUES (1, 'legacy');
-    INSERT INTO transactions VALUES (1, 80);
-    INSERT INTO quests VALUES (1, '30分間勉強する', '', 'normal');
-    INSERT INTO quests VALUES (2, 'VS Codeを開く', '', 'micro');
-    INSERT INTO quests VALUES (3, '1km走る', '', 'health');
+    INSERT INTO transactions (id, amount) VALUES (1, 80);
+    INSERT INTO quests (id, title, detail, kind) VALUES (1, '30分間勉強する', '', 'normal');
+    INSERT INTO quests (id, title, detail, kind) VALUES (2, 'VS Codeを開く', '', 'micro');
+    INSERT INTO quests (id, title, detail, kind) VALUES (3, '1km走る', '', 'health');
     PRAGMA user_version = 1;
   `);
   await migrateDatabase(db);
@@ -126,5 +126,5 @@ test('v1 database migrates completion types without deleting existing account ro
     ['duration', 'instant', 'distance']);
   assert.equal((await db.getFirstAsync('SELECT name FROM profile')).name, 'legacy');
   assert.equal((await db.getFirstAsync('SELECT amount FROM transactions')).amount, 80);
-  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 3);
+  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 5);
 });

@@ -27,7 +27,7 @@
 }
 
 [data-life-bank-input]:focus {
-  border-color: var(--life-bank-focus, #68562c);
+  border-color: var(--life-bank-focus, #80683a);
 }
 
 [data-life-bank-reveal] {

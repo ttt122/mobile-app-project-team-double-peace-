@@ -2,6 +2,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { Goal, GoalStatus, HealthSim, LedgerTotals, Profile, Purchase, Quest, QuestStatus, WalletTransaction } from './models';
 import { deriveCompletionType } from './completion.ts';
+import { membershipRepository, missionTimerRepository } from './membership-repository.ts';
 
 type QueryConnection = Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>;
 type NewTransaction = Omit<WalletTransaction, 'id' | 'category'> & { category?: string };
@@ -15,8 +16,11 @@ const goalColumns = 'id, title, category, start_date AS startDate, deadline, sta
 
 export function createRepositories(db: QueryConnection) {
   return {
+    membership: membershipRepository(db),
+    missionTimer: missionTimerRepository(db),
     async clearAll(): Promise<void> {
-      for (const table of ['quests', 'goals', 'profile', 'transactions', 'purchases', 'health_sim']) {
+      for (const table of ['mission_activity', 'mission_timer', 'membership_changes', 'membership_months',
+        'membership', 'quests', 'goals', 'profile', 'transactions', 'purchases', 'health_sim']) {
         await db.runAsync(`DELETE FROM ${table}`);
       }
       await db.runAsync("DELETE FROM sqlite_sequence WHERE name IN ('goals', 'quests', 'transactions', 'purchases')");

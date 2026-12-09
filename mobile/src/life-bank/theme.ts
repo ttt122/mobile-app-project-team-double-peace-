@@ -4,16 +4,17 @@ import { colors, fontSize, radius, spacing } from '@/theme/tokens';
 
 const light = colors.light;
 export const palette = {
-  background: light['surface-2'],
+  background: light.bg,
+  secondary: light['surface-2'],
   surface: light.surface,
-  platinum: light.bg,
+  platinum: light['surface-2'],
   line: light.border,
   ink: light.text,
-  muted: '#605e54',
+  muted: light.dim,
   gold: light.gold,
-  goldInk: '#68562c',
+  goldInk: light['gold-ink'],
   goldSoft: light['gold-soft'],
-  goldLine: '#d9cfb3',
+  goldLine: light['gold-line'],
   success: '#22634d',
   successSoft: '#e6f0e9',
   danger: light.danger,

@@ -145,7 +145,7 @@ export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
 const styles = StyleSheet.create({
   list: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: corner.panel, overflow: 'hidden' },
   row: { minHeight: 76, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(3), borderRadius: 0 },
-  featuredRow: { backgroundColor: '#fbf7e9' },
+  featuredRow: { backgroundColor: palette.goldSoft },
   divider: { borderTopWidth: 1, borderColor: palette.line },
   questIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.goldSoft },
   questDone: { backgroundColor: palette.successSoft },

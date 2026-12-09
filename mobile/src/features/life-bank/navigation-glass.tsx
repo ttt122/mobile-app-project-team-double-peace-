@@ -81,7 +81,7 @@ export function DockGlass({ width, dark, path, center, presence, iconPosition, i
     />
   );
   const baseColor = dark ? colors.dark.surface : palette.surface;
-  const baseOpacity = supportsBlur ? (dark ? 0.12 : 0.10) : 0.18;
+  const baseOpacity = supportsBlur ? (dark ? 0.12 : 0.28) : 0.90;
 
   return (
     <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"

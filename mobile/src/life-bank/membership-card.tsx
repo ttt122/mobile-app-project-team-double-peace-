@@ -4,7 +4,13 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
-import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withDecay,
+  withSpring
+} from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import type { MembershipTier } from '@/constants/membership';
@@ -37,32 +43,112 @@ export function MembershipCard({ tier, name, memberSuffix }: { tier: MembershipT
   }
 
   function flip() {
-    const next = target.get() + 180;
-    target.set(next);
-    angle.set(reducedMotion ? next : withSpring(next, { duration: 750, dampingRatio: 0.86 }));
-    faceChanged(Math.abs(next / 180) % 2 === 1);
-  }
+  cancelAnimation(angle);
 
-  const pan = usePanGesture({
-    activeOffsetX: [-6, 6], failOffsetY: [-12, 12], maxPointers: 1,
-    shouldCancelWhenOutside: false, cancelsJSResponder: true,
-    onActivate: ({ translationX }) => {
-      cancelAnimation(angle);
-      origin.set(angle.get() - translationX * 0.9);
-    },
-    onUpdate: ({ translationX }) => {
-      if (!reducedMotion) angle.set(origin.get() + translationX * 0.9);
-    },
-    onDeactivate: ({ canceled, translationX, velocityX }) => {
-      const velocity = Math.max(-1500, Math.min(1500, velocityX));
-      const next = canceled ? target.get()
-        : Math.round((origin.get() + translationX * 0.9 + velocity * 0.12) / 180) * 180;
-      const changed = Math.abs(next / 180) % 2 !== Math.abs(target.get() / 180) % 2;
+  const next = Math.round(angle.get() / 180) * 180 + 180;
+
+  target.set(next);
+
+  angle.set(
+    reducedMotion
+      ? next
+      : withSpring(next, {
+          duration: 750,
+          dampingRatio: 0.86,
+        })
+  );
+
+  faceChanged(Math.abs(next / 180) % 2 === 1);
+}
+
+  
+const pan = usePanGesture({
+  activeOffsetX: [-6, 6],
+  failOffsetY: [-12, 12],
+  maxPointers: 1,
+  shouldCancelWhenOutside: false,
+  cancelsJSResponder: true,
+
+  onActivate: ({ translationX }) => {
+    'worklet';
+    cancelAnimation(angle);
+    origin.set(angle.get() - translationX * 0.9);
+  },
+
+  onUpdate: ({ translationX }) => {
+    'worklet';
+    if (!reducedMotion) {
+      angle.set(origin.get() + translationX * 0.9);
+    }
+  },
+
+  onDeactivate: ({ canceled, translationX, velocityX }) => {
+    'worklet';
+
+    const settle = (currentAngle: number) => {
+      'worklet';
+
+      const next = Math.round(currentAngle / 180) * 180;
+
+      const changed =
+        Math.abs(next / 180) % 2 !==
+        Math.abs(target.get() / 180) % 2;
+
       target.set(next);
-      angle.set(reducedMotion ? next : withSpring(next, { duration: 750, dampingRatio: 0.86 }));
-      if (changed) scheduleOnRN(faceChanged, Math.abs(next / 180) % 2 === 1);
-    },
-  });
+
+      angle.set(
+        reducedMotion
+          ? next
+          : withSpring(next, {
+              duration: 650,
+              dampingRatio: 0.86,
+            })
+      );
+
+      if (changed) {
+        scheduleOnRN(
+          faceChanged,
+          Math.abs(next / 180) % 2 === 1
+        );
+      }
+    };
+
+    if (canceled) {
+      settle(angle.get());
+      return;
+    }
+
+    if (reducedMotion) {
+      settle(origin.get() + translationX * 0.9);
+      return;
+    }
+
+    angle.set(origin.get() + translationX * 0.9);
+
+    const velocity =
+  Math.max(-1500, Math.min(1500, velocityX)) * 1.2;
+
+    angle.set(
+      withDecay(
+        {
+          velocity,
+          deceleration: 0.9985,
+        },
+        (finished, current) => {
+          'worklet';
+          if (finished) {
+            settle(
+              typeof current === 'number'
+                ? current
+                : angle.get()
+            );
+          }
+        }
+      )
+    );
+  },
+});
+
 
   const frontFace = useAnimatedStyle(() => ({
     transform: [{ perspective: 1100 }, { rotateY: `${angle.get()}deg` }],

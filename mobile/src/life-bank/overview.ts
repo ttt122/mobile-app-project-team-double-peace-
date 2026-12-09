@@ -50,7 +50,7 @@ export function makeDemo(): Overview {
     { id: 1, refKey: 'demo:earlier', type: 'deposit', amount: 13230, label: 'これまでの獲得額', category, createdAt: earlier - 86_400_000 },
   ];
   const goals: Overview['goals'] = [{
-    id: 1, title: '小さなアプリを公開する', category, deadline: '', status: 'active', createdAt: earlier,
+    id: 1, title: '小さなアプリを公開する', category, startDate: '', deadline: '', status: 'active', createdAt: earlier,
     progress: { total: 4, done: 1, earned: 50, percent: 25 },
     breakdown: JSON.stringify({
       levels: [

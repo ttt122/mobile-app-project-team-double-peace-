@@ -11,6 +11,7 @@ import { Empty, Page } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
 import { useServiceQuery } from '@/life-bank/use-service-query';
+import { goalPeriodLabel } from '@/services/date';
 import type { LifeBankService, LifeBankState } from '@/services/life-bank';
 import { isIndependentAiGoal } from '@/services/plans';
 
@@ -52,12 +53,14 @@ function GoalDetails({ goal, demo, onClose }: { goal: LifeBankState['goals'][num
   const plan = result.status === 'ready' ? result.value : null;
   const breakdown = plan?.breakdown;
   const levels = demo ? readLevels(goal.breakdown) : breakdown?.levels ?? [];
+  const period = goalPeriodLabel(goal);
 
   return (
     <BottomSheet title={goal.title} onClose={onClose}>
       <ScrollView bounces={false} style={styles.sheetScroll} contentContainerStyle={styles.timeline}>
         <View style={styles.summary}>
-          <Text style={typography.strong}>{status[goal.status]}{goal.deadline ? ` ・ 期限 ${goal.deadline}` : ''}</Text>
+          <Text style={typography.strong}>{status[goal.status]}</Text>
+          {!!period && <Text style={typography.body}>{period}</Text>}
           <MissionProgress progress={goal.progress} />
           {!!breakdown?.successCriterion && <View style={styles.note}>
             <Text style={typography.small}>達成の判定基準</Text>

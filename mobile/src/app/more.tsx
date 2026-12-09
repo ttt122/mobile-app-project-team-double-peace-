@@ -11,6 +11,7 @@ import { formatYen } from '@/life-bank/overview';
 import { Page } from '@/life-bank/page';
 import { useLifeBank as useInterface } from '@/life-bank/session';
 import { getAuthState } from '@/services/auth';
+import { goalPeriodLabel } from '@/services/date';
 import type { LifeBankState } from '@/services/life-bank';
 import { isIndependentAiGoal } from '@/services/plans';
 
@@ -46,6 +47,7 @@ function GoalPlan({ goal }: { goal: Goal }) {
     <Card>
       <SectionTitle>目標の10段階分解</SectionTitle>
       <Copy style={styles.bold}>{goal.title}</Copy>
+      {!!goalPeriodLabel(goal) && <Copy variant="sm">{goalPeriodLabel(goal)}</Copy>}
       <Copy variant="xs" muted>{breakdown.generatedBy === 'MacのローカルAI' ? 'MacのローカルAIで作成' : '分野別テンプレートから自動生成'}</Copy>
       {breakdown.abilityNote ? <Copy variant="sm" muted>現在の能力　{breakdown.abilityNote}</Copy> : null}
       {breakdown.successCriterion ? <Copy variant="sm">達成の判定基準：{breakdown.successCriterion}</Copy> : null}

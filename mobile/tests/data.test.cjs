@@ -47,7 +47,23 @@ test('migration creates six empty tables and can run again without losing rows',
   assert.equal(profile.dailyMinutes, 60);
   assert.ok(profile.createdAt > 0);
   await assert.rejects(db.runAsync('INSERT INTO profile (id) VALUES (2)'), /CHECK constraint/);
-  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 2 });
+  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 3 });
+});
+
+test('migration preserves v2 goals and deadlines when adding the optional start date', async (t) => {
+  const db = openDatabase();
+  t.after(() => db.close());
+  await db.execAsync(`
+    CREATE TABLE goals (id INTEGER PRIMARY KEY, title TEXT, category TEXT, deadline TEXT,
+      status TEXT, breakdown TEXT, created_at INTEGER);
+    INSERT INTO goals VALUES (42, '以前の目標', 'その他', '2026-12-31', 'active', '{}', 0);
+    PRAGMA user_version = 2;
+  `);
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  const goal = await createRepositories(db).goals.find(42);
+  assert.equal(goal.startDate, '');
+  assert.equal(goal.deadline, '2026-12-31');
 });
 
 test('ref_key uniqueness prevents a second ledger entry after reopening the database', async (t) => {

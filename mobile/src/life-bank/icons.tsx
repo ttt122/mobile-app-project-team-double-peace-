@@ -5,6 +5,7 @@ import { palette } from './theme';
 
 const icons = {
   bank: { ios: 'building.columns', android: 'account_balance', web: 'account_balance' },
+  card: { ios: 'creditcard', android: 'credit_card', web: 'credit_card' },
   book: { ios: 'book.closed', android: 'book_2', web: 'book_2' },
   quests: { ios: 'checklist', android: 'checklist', web: 'checklist' },
   history: { ios: 'list.bullet.rectangle', android: 'receipt_long', web: 'receipt_long' },

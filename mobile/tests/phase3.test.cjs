@@ -28,7 +28,7 @@ test('T-12: timer starts running and credits full reward once at the exact deadl
   const quest = await addQuest(api, '短いクエスト', '1');
   const opened = await api.startFocusTimer(quest.id);
   assert.deepEqual(opened, {
-    id: opened.id, questId: quest.id, status: 'running', totalSeconds: 60,
+    id: opened.id, questId: quest.id, mission: quest, status: 'running', totalSeconds: 60,
     elapsedSeconds: 0, remainingSeconds: 60, canComplete: false, canCompleteTwoMinute: false,
   });
   await assert.rejects(api.startFocusTimer(quest.id), { code: 'timer-open' });
@@ -76,7 +76,10 @@ test('T-13 / #12: pause and resume preserve elapsed time, discard invalidates th
   assert.equal(await api.resumeFocusTimer(id), null);
   assert.equal(await api.discardFocusTimer(id), false);
   assert.equal(await api.completeFocusTimer(id), null);
-  assert.equal(await createLifeBankService(db, clock).getFocusTimer(), null);
+  const restored = await createLifeBankService(db, clock).getFocusTimer();
+  assert.equal(restored.status, 'paused');
+  assert.equal(restored.elapsedSeconds, 0);
+  assert.notEqual(restored.id, reopened.id);
   const state = await api.load();
   assert.equal(state.wallet.balance, 0);
   assert.deepEqual(state.history, []);

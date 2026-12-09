@@ -173,7 +173,7 @@ const styles = StyleSheet.create({
   activeHeading: { flexDirection: 'row', alignItems: 'center', gap: gap(2) },
   activeLabel: { ...typography.small, color: palette.goldInk, fontWeight: '700' },
   section: { gap: gap(3) },
-  summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: '#fffdf6', borderWidth: 1,
+  summary: { flexDirection: 'row', alignItems: 'center', gap: gap(4), backgroundColor: palette.surface, borderWidth: 1,
     borderColor: palette.goldLine, borderRadius: corner.panel, padding: gap(4) },
   copy: { flex: 1, gap: gap(1) },
   encouragement: { ...typography.small, color: palette.goldInk, marginTop: gap(1) },
@@ -182,7 +182,7 @@ const styles = StyleSheet.create({
   goalRow: { flexDirection: 'row', alignItems: 'center', gap: gap(3), paddingVertical: gap(4),
     borderBottomWidth: 1, borderBottomColor: palette.line },
   goalCopy: { flex: 1, gap: gap(1) },
-  goalTrack: { height: 6, backgroundColor: palette.background, borderRadius: 3, overflow: 'hidden', marginTop: gap(1) },
+  goalTrack: { height: 6, backgroundColor: palette.secondary, borderRadius: 3, overflow: 'hidden', marginTop: gap(1) },
   goalFill: { height: '100%', backgroundColor: palette.gold, borderRadius: 3 },
   goalPercent: { ...typography.strong, color: palette.goldInk, fontVariant: ['tabular-nums'] },
 });

@@ -10,6 +10,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { MembershipNotice } from '@/life-bank/membership-notice';
 import { DockScrollContext } from '@/life-bank/dock-scroll';
 import { useLifeBank } from '@/life-bank/session';
 import { gap, motion, palette } from '@/life-bank/theme';
@@ -94,6 +95,7 @@ export function LifeBankNavigation() {
           <Tabs.Screen name="auth-test" options={{ title: 'アカウント' }} />
           <Tabs.Screen name="explore" options={{ href: null }} />
         </Tabs>
+        <MembershipNotice bottom={bottomOffset + dockHeight + sphereRise} />
       </GestureHandlerRootView>
     </DockScrollContext.Provider>
   );

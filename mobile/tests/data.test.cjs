@@ -20,7 +20,7 @@ function deposit(id, amount) {
   };
 }
 
-test('migration creates six empty tables and can run again without losing rows', async (t) => {
+test('migration creates the application tables and can run again without losing rows', async (t) => {
   const db = openDatabase();
   t.after(() => db.close());
   await migrateDatabase(db);
@@ -29,7 +29,8 @@ test('migration creates six empty tables and can run again without losing rows',
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
   );
   assert.deepEqual(tables.map(({ name }) => name), [
-    'goals', 'health_sim', 'profile', 'purchases', 'quests', 'transactions',
+    'goals', 'health_sim', 'membership', 'membership_changes', 'membership_months',
+    'mission_activity', 'mission_timer', 'profile', 'purchases', 'quests', 'transactions',
   ]);
   assert.equal(await repositories.profile.get(), null);
   assert.equal(await repositories.health.get(), null);
@@ -47,7 +48,7 @@ test('migration creates six empty tables and can run again without losing rows',
   assert.equal(profile.dailyMinutes, 60);
   assert.ok(profile.createdAt > 0);
   await assert.rejects(db.runAsync('INSERT INTO profile (id) VALUES (2)'), /CHECK constraint/);
-  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 3 });
+  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 5 });
 });
 
 test('migration preserves v2 goals and deadlines when adding the optional start date', async (t) => {
@@ -56,6 +57,8 @@ test('migration preserves v2 goals and deadlines when adding the optional start 
   await db.execAsync(`
     CREATE TABLE goals (id INTEGER PRIMARY KEY, title TEXT, category TEXT, deadline TEXT,
       status TEXT, breakdown TEXT, created_at INTEGER);
+    CREATE TABLE quests (id INTEGER PRIMARY KEY, status TEXT, reward INTEGER, completed_at INTEGER);
+    CREATE TABLE transactions (id INTEGER PRIMARY KEY, amount INTEGER, ref_key TEXT, type TEXT, created_at INTEGER);
     INSERT INTO goals VALUES (42, '以前の目標', 'その他', '2026-12-31', 'active', '{}', 0);
     PRAGMA user_version = 2;
   `);

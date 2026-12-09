@@ -2,7 +2,8 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Passbook, TransactionDetails, TransactionList } from '@/life-bank/ledger';
+import { AccountDashboard } from '@/life-bank/account-dashboard';
+import { TransactionDetails, TransactionList } from '@/life-bank/ledger';
 import { Page, SectionHeader } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { gap, palette, typography } from '@/life-bank/theme';
@@ -15,7 +16,7 @@ export default function HomeScreen() {
   return (
     <Page title="口座照会" home>
       {overview && <>
-        <Passbook overview={overview} />
+        <AccountDashboard overview={overview} />
         <View style={styles.homeBody}>
           <View style={styles.section}>
             <SectionHeader title="最近の入出金" action={overview.transactions.length ? '明細を見る' : undefined}
@@ -38,5 +39,5 @@ const styles = StyleSheet.create({
   homeBody: { gap: gap(4), paddingHorizontal: gap(5), paddingTop: gap(5), paddingBottom: gap(8),
     backgroundColor: palette.surface },
   section: { gap: gap(3) },
-  empty: { padding: gap(4), gap: gap(1), backgroundColor: palette.background, borderRadius: gap(4) },
+  empty: { padding: gap(4), gap: gap(1), backgroundColor: palette.secondary, borderRadius: gap(4) },
 });

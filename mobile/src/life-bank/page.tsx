@@ -1,11 +1,12 @@
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState, type ComponentRef, type PropsWithChildren, type Ref } from 'react';
+import { router, useFocusEffect, useIsFocused, useRoute } from 'expo-router';
+import { useCallback, useRef, useState, type ComponentRef, type PropsWithChildren, type Ref } from 'react';
 import {
   KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
-  type LayoutRectangle,
+  type LayoutRectangle, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useDockScroll } from './dock-scroll';
 import { Icon, type IconName } from './icons';
 import { Action, IconButton, Press, Pulse, Toast, type ToastMessage } from './interactions';
 import { Reveal } from './motion';
@@ -90,7 +91,35 @@ export function Page({ title, description, children, showWithoutData = false, ho
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }>) {
   const { demo, overview, refreshing, refresh, error } = useLifeBank();
+  const dock = useDockScroll();
+  const { key: routeKey } = useRoute();
+  const focused = useIsFocused();
+  const scroll = useRef({ last: 0, travel: 0, hidden: false });
   const reload = () => { void refresh(); };
+
+  useFocusEffect(useCallback(() => {
+    scroll.current = { last: 0, travel: 0, hidden: false };
+    return () => dock?.setHidden(routeKey, false);
+  }, [dock, routeKey]));
+
+  function updateDock({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
+    if (!dock || !focused) return;
+    const bottom = Math.max(0, nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height);
+    const y = Math.min(bottom, Math.max(0, nativeEvent.contentOffset.y));
+    const state = scroll.current;
+    const delta = y - state.last;
+    state.last = y;
+    const atEdge = y <= gap(2) || bottom - y <= gap(3);
+    if (delta === 0 && !atEdge) return;
+    if (atEdge) state.travel = 0;
+    else state.travel = Math.sign(delta) === Math.sign(state.travel) ? state.travel + delta : delta;
+    const hidden = atEdge || state.travel < -gap(4) ? false
+      : state.travel > gap(6) || state.hidden;
+    if (hidden !== state.hidden) {
+      state.hidden = hidden;
+      dock.setHidden(routeKey, hidden);
+    }
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
@@ -99,7 +128,10 @@ export function Page({ title, description, children, showWithoutData = false, ho
         <ScrollView
           ref={scrollRef}
           style={styles.scroll}
-          contentContainerStyle={[styles.content, home && styles.homeContent]}
+          contentContainerStyle={[styles.content, home && styles.homeContent,
+            dock && { paddingBottom: (home ? 0 : gap(8)) + dock.bottomPadding }]}
+          onScroll={updateDock}
+          scrollEventThrottle={32}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           refreshControl={!demo && Platform.OS !== 'web' ? <RefreshControl

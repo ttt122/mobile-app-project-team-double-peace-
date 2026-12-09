@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
 const test = require('node:test');
 
 const { migrateDatabase } = require('../src/data/schema.ts');
 const { createLifeBankService, LifeBankInputError } = require('../src/services/life-bank.ts');
-const { aiQuestSlots, validateAiPlan, requestLocalAiPlan, LocalAiError } = require('../src/services/local-ai.ts');
+const { aiQuestSlots, validateAiPlan, requestLocalAiPlan, requestLocalAiQuestion, LocalAiError } = require('../src/services/local-ai.ts');
 const { getPlan, pickQuests, pickGoalQuests, isIndependentAiGoal } = require('../src/services/plans.ts');
 const { dateIndex } = require('../src/services/date.ts');
 const { openDatabase } = require('./sqlite.cjs');
@@ -44,6 +45,32 @@ test('AI client accepts only a local server URL and requires the connection code
   const input = { title: '家計アプリ', abilityNote: '', dailyMinutes: 45, deadline: '' };
   await assert.rejects(requestLocalAiPlan('https://example.com', 'code', input), LocalAiError);
   await assert.rejects(requestLocalAiPlan('http://192.168.1.2:8787', '', input), LocalAiError);
+});
+
+test('goal chat requests a question, carries answers into revisions, and keeps the plan contract', async (t) => {
+  const requests = [];
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    requests.push({ path: request.url, token: request.headers['x-life-bank-token'], data: JSON.parse(body) });
+    const payload = request.url === '/plan' ? proposal : {
+      question: '最初に使う場面は何ですか？', suggestions: ['毎日の買い物', '毎日の買い物'],
+    };
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(payload));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const input = { title: '家計簿アプリ', abilityNote: '', dailyMinutes: 30, deadline: '' };
+  const question = await requestLocalAiQuestion(url, 'test-code', input);
+  assert.deepEqual(question.suggestions, ['毎日の買い物']);
+  const revision = { ...input, conversation: [question.question, '毎日の買い物'], previousPlan: proposal };
+  assert.deepEqual(await requestLocalAiPlan(url, 'test-code', revision), proposal);
+  assert.deepEqual(requests, [
+    { path: '/goal-question', token: 'test-code', data: input },
+    { path: '/plan', token: 'test-code', data: revision },
+  ]);
 });
 
 test('previous category-based AI goals still use their saved copy', () => {

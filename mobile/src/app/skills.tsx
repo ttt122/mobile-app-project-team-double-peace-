@@ -1,8 +1,8 @@
-import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Goal } from '@/data/models';
+import { GoalChatLauncher } from '@/life-bank/goal-chat';
 import { MissionProgress, PlanRoadmap, SkillRoadmap } from '@/life-bank/goal-roadmap';
 import { Icon } from '@/life-bank/icons';
 import { Action, BottomSheet, Press } from '@/life-bank/interactions';
@@ -25,8 +25,7 @@ export default function GoalsScreen() {
   return (
     <>
       <Page title="目標">
-        {!demo && <Action label={goals.length ? '目標を追加' : '目標を作成する'} kind="primary"
-          onPress={() => router.navigate('/more?section=new-goal')} />}
+        {!demo && overview && <GoalChatLauncher label={goals.length ? '目標を追加' : '目標を作成する'} />}
         {goals.length === 0 ? <Empty icon="skills" title="登録された目標はありません" /> : goals.map(goal => (
           <Reveal key={goal.id}>
             <Press style={styles.goal} onPress={() => setSelectedId(goal.id)}>

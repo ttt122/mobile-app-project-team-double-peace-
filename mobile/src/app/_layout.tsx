@@ -9,6 +9,7 @@ import { DatabaseGate } from '@/data/database-gate';
 import { LifeBankNavigation } from '@/features/life-bank/navigation';
 import { LifeBankProvider } from '@/features/life-bank/state';
 import { FocusTimerProvider } from '@/life-bank/focus-timer';
+import { GoalChatProvider } from '@/life-bank/goal-chat';
 import { MissionTimerProvider } from '@/life-bank/mission-timer';
 import { LifeBankSession } from '@/life-bank/session';
 import { palette } from '@/life-bank/theme';
@@ -33,7 +34,9 @@ export default function RootLayout() {
         <LifeBankProvider>
           <LifeBankSession key={scope}>
             <FocusTimerProvider>
-              <MissionTimerProvider><LifeBankNavigation /></MissionTimerProvider>
+              <MissionTimerProvider>
+                <GoalChatProvider><LifeBankNavigation /></GoalChatProvider>
+              </MissionTimerProvider>
             </FocusTimerProvider>
           </LifeBankSession>
         </LifeBankProvider>

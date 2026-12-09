@@ -21,7 +21,13 @@ export type AiPlanRequest = {
   abilityNote: string;
   dailyMinutes: number;
   deadline: string;
+  conversation?: string[];
+  previousPlan?: AiPlanDraft;
 };
+
+export const goalChatMessageLimit = 240;
+export const goalChatHistoryLimit = 12;
+export type AiGoalQuestion = { question: string; suggestions: string[] };
 
 export class LocalAiError extends Error {}
 
@@ -86,7 +92,7 @@ export function validateAiPlan(value: unknown): AiPlanDraft {
   };
 }
 
-export async function requestLocalAiPlan(endpoint: string, token: string, input: AiPlanRequest): Promise<AiPlanDraft> {
+async function requestLocalAi(endpoint: string, token: string, path: '/plan' | '/goal-question', input: AiPlanRequest, signal?: AbortSignal) {
   if (!token.trim()) throw new LocalAiError('MacのAIサーバーに表示された接続コードを入力してください。');
   let url: URL;
   try {
@@ -97,19 +103,25 @@ export async function requestLocalAiPlan(endpoint: string, token: string, input:
     throw new LocalAiError('MacのローカルIPを使い、URLを http://<MacのIP>:8787 の形式で入力してください。');
   }
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal?.aborted) cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
   const timeout = setTimeout(() => controller.abort(), 120_000);
   try {
-    const response = await fetch(new URL('/plan', url).toString(), {
+    const response = await fetch(new URL(path, url).toString(), {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Life-Bank-Token': token.trim() }, signal: controller.signal,
       body: JSON.stringify(input),
     });
     const body: unknown = await response.json();
     if (!response.ok) {
+      if (path === '/goal-question' && response.status === 404) {
+        throw new LocalAiError('Macで最新版のAIサーバーを起動し直してください。');
+      }
       const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
         ? body.error : `AIサーバーが応答しませんでした（${response.status}）。`;
       throw new LocalAiError(message);
     }
-    return validateAiPlan(body);
+    return body;
   } catch (error) {
     if (error instanceof LocalAiError) throw error;
     throw new LocalAiError(controller.signal.aborted
@@ -117,5 +129,22 @@ export async function requestLocalAiPlan(endpoint: string, token: string, input:
       : 'MacのAIサーバーに接続できません。MacとスマホのWi-Fi、URL、サーバーの起動を確認してください。');
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener('abort', cancel);
   }
+}
+
+export async function requestLocalAiPlan(endpoint: string, token: string, input: AiPlanRequest, signal?: AbortSignal) {
+  return validateAiPlan(await requestLocalAi(endpoint, token, '/plan', input, signal));
+}
+
+export async function requestLocalAiQuestion(endpoint: string, token: string, input: AiPlanRequest, signal?: AbortSignal): Promise<AiGoalQuestion> {
+  const body = await requestLocalAi(endpoint, token, '/goal-question', input, signal);
+  if (!body || typeof body !== 'object' || !('question' in body) || !('suggestions' in body)
+    || !Array.isArray(body.suggestions) || body.suggestions.length > 3) {
+    throw new LocalAiError('AIの質問を読み取れませんでした。');
+  }
+  return {
+    question: boundedText(body.question, goalChatMessageLimit, 'AIの質問'),
+    suggestions: [...new Set(body.suggestions.map(suggestion => boundedText(suggestion, 48, '回答候補')))],
+  };
 }

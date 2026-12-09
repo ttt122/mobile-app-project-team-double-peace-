@@ -1,15 +1,16 @@
 import { BlurTargetView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router/js-tabs';
-import { createRef, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
+import { createRef, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
 import { Platform, Pressable, StyleSheet, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
-import {
-  cancelAnimation, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming,
+import Animated, {
+  cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { DockScrollContext } from '@/life-bank/dock-scroll';
 import { useLifeBank } from '@/life-bank/session';
 import { gap, motion, palette } from '@/life-bank/theme';
 import { layout } from '@/theme/tokens';
@@ -44,52 +45,62 @@ function tabBounce(reducedMotion: boolean) {
 export function LifeBankNavigation() {
   const { reducedMotion } = useLifeBank();
   const { bottom } = useSafeAreaInsets();
+  const [hiddenRoute, setHiddenRoute] = useState<string | null>(null);
   const [blurTargets] = useState<Record<string, RefObject<ComponentRef<typeof View> | null>>>(() => Object.fromEntries(
     [...tabs.map(tab => tab.name), 'more', 'auth-test', 'explore'].map(name => [name, createRef<ComponentRef<typeof View>>()]),
   ));
   const bottomOffset = Math.max(bottom, gap(3)) + gap(1);
-  // Let the glass sample the last strip of scroll content, with clearance for the sphere.
-  const screenPadding = bottomOffset + dockHeight - gap(2);
+  const bottomPadding = bottomOffset + dockHeight - gap(2);
+  const dockScroll = useMemo(() => ({
+    bottomPadding,
+    setHidden: (route: string, hidden: boolean) => {
+      setHiddenRoute(current => hidden ? route : current === route ? null : current);
+    },
+  }), [bottomPadding]);
 
   return (
-    <GestureHandlerRootView style={styles.screen}>
-      <Tabs
-        backBehavior="history"
-        screenLayout={({ children, route }) => android ? (
-          <BlurTargetView ref={blurTargets[route.name]} style={[styles.screen, { paddingBottom: screenPadding }]}>
-            {children}
-          </BlurTargetView>
-        ) : (
-          <View style={[styles.screen, { paddingBottom: screenPadding }]}>{children}</View>
-        )}
-        screenOptions={{
-          headerShown: false,
-          animation: reducedMotion ? 'none' : 'fade',
-          transitionSpec: reducedMotion ? undefined : { animation: 'timing', config: { duration: motion.page } },
-          sceneStyleInterpolator: reducedMotion ? undefined : ({ current }) => ({
-            sceneStyle: {
-              opacity: current.progress.interpolate({ inputRange: [-1, 0, 1], outputRange: [0, 1, 0] }),
-              transform: [{
-                translateX: current.progress.interpolate({ inputRange: [-1, 0, 1], outputRange: [-10, 0, 10] }),
-              }],
-            },
-          }),
-          sceneStyle: { backgroundColor: palette.background },
-        }}
-        tabBar={props => (
-          <GlassTabBar {...props} bottomOffset={bottomOffset} blurTarget={blurTargets[props.state.routes[props.state.index]?.name]} />
-        )}>
-        {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />)}
-        <Tabs.Screen name="more" options={{ title: '設定' }} />
-        <Tabs.Screen name="auth-test" options={{ title: 'アカウント' }} />
-        <Tabs.Screen name="explore" options={{ href: null }} />
-      </Tabs>
-    </GestureHandlerRootView>
+    <DockScrollContext.Provider value={dockScroll}>
+      <GestureHandlerRootView style={styles.screen}>
+        <Tabs
+          backBehavior="history"
+          screenLayout={({ children, route }) => android ? (
+            <BlurTargetView ref={blurTargets[route.name]} style={styles.screen}>
+              {children}
+            </BlurTargetView>
+          ) : (
+            <View style={styles.screen}>{children}</View>
+          )}
+          screenOptions={{
+            headerShown: false,
+            animation: reducedMotion ? 'none' : 'fade',
+            transitionSpec: reducedMotion ? undefined : { animation: 'timing', config: { duration: motion.page } },
+            sceneStyleInterpolator: reducedMotion ? undefined : ({ current }) => ({
+              sceneStyle: {
+                opacity: current.progress.interpolate({ inputRange: [-1, 0, 1], outputRange: [0, 1, 0] }),
+                transform: [{
+                  translateX: current.progress.interpolate({ inputRange: [-1, 0, 1], outputRange: [-10, 0, 10] }),
+                }],
+              },
+            }),
+            sceneStyle: { backgroundColor: palette.background },
+          }}
+          tabBar={props => (
+            <GlassTabBar {...props} bottomOffset={bottomOffset}
+              hidden={hiddenRoute === props.state.routes[props.state.index]?.key}
+              blurTarget={blurTargets[props.state.routes[props.state.index]?.name]} />
+          )}>
+          {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />)}
+          <Tabs.Screen name="more" options={{ title: '設定' }} />
+          <Tabs.Screen name="auth-test" options={{ title: 'アカウント' }} />
+          <Tabs.Screen name="explore" options={{ href: null }} />
+        </Tabs>
+      </GestureHandlerRootView>
+    </DockScrollContext.Provider>
   );
 }
 
-function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }: TabBarProps & {
-  bottomOffset: number; blurTarget?: RefObject<ComponentRef<typeof View> | null>;
+function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget, hidden }: TabBarProps & {
+  bottomOffset: number; blurTarget?: RefObject<ComponentRef<typeof View> | null>; hidden: boolean;
 }) {
   const { haptics, reducedMotion } = useLifeBank();
   const { left, right } = useSafeAreaInsets();
@@ -107,6 +118,11 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
   const previousIndex = useRef(activeIndex);
   const dragOrigin = useSharedValue<number | null>(null);
   const presence = useSharedValue(activeIndex < 0 ? 0 : 1);
+  const visibility = useSharedValue(1);
+  const dockVisibility = useAnimatedStyle(() => ({
+    opacity: visibility.get(),
+    transform: [{ translateY: (1 - visibility.get()) * (dockHeight + sphereRise + bottomOffset) }],
+  }));
   const center = useDerivedValue(() => edgeTabInset + position.get() * tabSpacing);
   const path = useDerivedValue(() => dockPath(dockWidth, center.get(), presence.get()));
 
@@ -120,6 +136,11 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
     const visible = activeIndex >= 0 ? 1 : 0;
     presence.set(reducedMotion ? visible : withTiming(visible, { duration: motion.press }));
   }, [activeIndex, dragOrigin, iconBounce, iconPosition, position, presence, reducedMotion]);
+
+  useEffect(() => {
+    const next = hidden ? 0 : 1;
+    visibility.set(reducedMotion ? next : withTiming(next, { duration: motion.control }));
+  }, [hidden, reducedMotion, visibility]);
 
   function feedback() {
     if (!haptics || web) return;
@@ -153,7 +174,7 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
   }
 
   const pan = usePanGesture({
-    enabled: activeIndex >= 0 && tabSpacing > 0,
+    enabled: !hidden && activeIndex >= 0 && tabSpacing > 0,
     // Horizontal movement activates the drag, even after a stationary hold.
     activeOffsetX: [-6, 6],
     failOffsetY: [-14, 14],
@@ -188,7 +209,9 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
   });
 
   return (
-    <View pointerEvents="box-none" style={[styles.overlay, { bottom: bottomOffset, left, right }]}
+    <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} aria-hidden={hidden} accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+      style={[styles.overlay, { bottom: bottomOffset, left, right }, dockVisibility]}
       onLayout={web ? ({ nativeEvent }) => setWebWidth(nativeEvent.layout.width) : undefined}>
       {dockWidth > 0 && <GestureDetector gesture={pan} touchAction="pan-y" userSelect="none">
         <View collapsable={false} style={[styles.dock, { width: dockWidth }]}>
@@ -206,6 +229,7 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
                   accessibilityRole="tab"
                   accessibilityState={{ selected: index === activeIndex }}
                   accessibilityLabel={tab.label}
+                  tabIndex={hidden ? -1 : 0}
                   testID={`life-bank-tab-${tab.name}`}
                   style={[styles.tab, {
                     left: tabCenter - touchWidth / 2, width: touchWidth,
@@ -217,7 +241,7 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget }
           </View>
         </View>
       </GestureDetector>}
-    </View>
+    </Animated.View>
   );
 }
 

@@ -4,6 +4,7 @@ import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
 import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { Card, Field, Action as Choice, styles as form } from '@/features/life-bank/ui';
+import { GoalChatLauncher } from '@/life-bank/goal-chat';
 import { HealthPanel } from '@/life-bank/health-panel';
 import { Icon } from '@/life-bank/icons';
 import { TimerProgressText, useMissionTimer } from '@/life-bank/mission-timer';
@@ -87,11 +88,10 @@ export default function QuestsScreen() {
             : !activeMissingFromToday && (completed.length > 0
               ? <Empty title="今日のミッションは達成済みです" description="おつかれさま！次のミッションも追加できます。" icon="check" />
               : <Empty title="取り組むミッションがありません" description="目標を作ると、ここに今日のミッションが並びます。" icon="quests">
-                  {!demo && <Action label={overview?.goals.some(goal => goal.status === 'active') ? 'ミッションを追加' : '目標を作る'}
-                    kind="primary" disabled={busy} onPress={() => {
-                      if (overview?.goals.some(goal => goal.status === 'active')) void run(api => api.addTasks());
-                      else router.navigate('/more?section=new-goal');
-                    }} />}
+                  {!demo && (overview?.goals.some(goal => goal.status === 'active')
+                    ? <Action label="ミッションを追加" kind="primary" disabled={busy}
+                        onPress={() => { void run(api => api.addTasks()); }} />
+                    : <GoalChatLauncher label="目標を作る" />)}
                 </Empty>)}
           {firstStepQuery.status === 'error' && !demo && <Action label="おすすめを再読み込み" onPress={firstStepQuery.retry} />}
         </Reveal>

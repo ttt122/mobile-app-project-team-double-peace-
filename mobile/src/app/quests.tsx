@@ -25,9 +25,7 @@ export default function QuestsScreen() {
   const { state, busy, run } = useLifeBankProvider();
   const timer = useMissionTimer();
   const { quest: questParam, health: healthParam } = useLocalSearchParams<{ quest?: string; health?: string }>();
-  const [selected, setSelected] = useState<number>();
   const [showForm, setShowForm] = useState(false);
-  const [showHealth, setShowHealth] = useState(false);
   const [message, setMessage] = useState<ToastMessage | null>(null);
   const quests = overview?.quests ?? [];
   const pending = quests.filter(quest => quest.status === 'todo' || quest.status === 'active');
@@ -39,21 +37,23 @@ export default function QuestsScreen() {
   const recommendedId = firstStep?.kind === 'mission' ? firstStep.mission.id : undefined;
   const featured = demo ? pending[0] : pending.find(quest => quest.id === recommendedId);
   const orderedPending = featured ? [featured, ...pending.filter(quest => quest.id !== featured.id)] : pending;
-  const healthOpen = !demo && !!state && (showHealth || healthParam === '1');
-  const selectedId = selected ?? Number(questParam);
+  const healthOpen = !demo && !!state && healthParam === '1';
+  const selectedId = questParam ? Number(questParam) : undefined;
   const current = healthOpen ? undefined : quests.find(quest => quest.id === selectedId) ??
     (timer.snapshot && timer.activeMission?.id === selectedId ? timer.activeMission : undefined);
   const activeId = timer.originId ?? timer.snapshot?.questId;
   const activeMissingFromToday = !!timer.snapshot && !quests.some(quest => quest.id === activeId);
 
   function closeDetails() {
-    if (questParam) router.setParams({ quest: '' });
-    setSelected(undefined);
+    router.setParams({ quest: '' });
   }
 
   function closeHealth() {
-    if (healthParam) router.setParams({ health: '' });
-    setShowHealth(false);
+    router.setParams({ health: '' });
+  }
+
+  function openNext(questId?: number) {
+    router.setParams({ health: '', quest: questId === undefined ? '' : String(questId) });
   }
 
   return (
@@ -79,12 +79,12 @@ export default function QuestsScreen() {
             <Text style={typography.strong}>{timer.title}</Text>
             <TimerProgressText timer={timer.snapshot} />
             <Action label="進行中のミッションを開く" kind="primary" onPress={() => {
-              if (timer.activeMission && activeId !== undefined) setSelected(activeId);
+              if (timer.activeMission && activeId !== undefined && activeId !== null) openNext(activeId);
               else timer.open();
             }} />
           </View>}
           {orderedPending.length > 0
-            ? <QuestList quests={orderedPending} featuredId={featured?.id} onSelect={quest => setSelected(quest.id)} />
+            ? <QuestList quests={orderedPending} featuredId={featured?.id} onSelect={quest => openNext(quest.id)} />
             : !activeMissingFromToday && (completed.length > 0
               ? <Empty title="今日のミッションは達成済みです" description="おつかれさま！次のミッションも追加できます。" icon="check" />
               : <Empty title="取り組むミッションがありません" description="目標を作ると、ここに今日のミッションが並びます。" icon="quests">
@@ -97,11 +97,11 @@ export default function QuestsScreen() {
         </Reveal>
         {completed.length > 0 && <Reveal style={styles.section}>
           <SectionHeader title="達成済み" />
-          <QuestList quests={completed} onSelect={quest => setSelected(quest.id)} />
+          <QuestList quests={completed} onSelect={quest => openNext(quest.id)} />
         </Reveal>}
         {skipped.length > 0 && <Reveal style={styles.section}>
           <SectionHeader title="スキップ済み" />
-          <QuestList quests={skipped} onSelect={quest => setSelected(quest.id)} />
+          <QuestList quests={skipped} onSelect={quest => openNext(quest.id)} />
         </Reveal>}
         {visibleGoals.length > 0 && <Reveal style={styles.section}>
           <SectionHeader title="目標別の進捗" action="目標を見る" onPress={() => router.navigate('/skills')} />
@@ -129,9 +129,10 @@ export default function QuestsScreen() {
           {showForm && <CustomQuestForm goals={overview.goals} onSuccess={() => setShowForm(false)} />}
         </View>}
       </Page>
-      {healthOpen && state && <HealthPanel key={state.date} health={state.health} onClose={closeHealth} />}
+      {healthOpen && state && <HealthPanel key={state.date} health={state.health} onClose={closeHealth} onNext={openNext} />}
       {current && <QuestDetails key={`${demo}-${current.id}`} quest={current} onClose={closeDetails}
-        onHealth={() => { closeDetails(); setShowHealth(true); }} onAwarded={amount => {
+        onNext={openNext}
+        onHealth={() => router.setParams({ quest: '', health: '1' })} onAwarded={amount => {
         setMessage({
           label: `+${formatYen(amount)}を獲得`,
           detail: demo ? 'サンプル通帳に反映しました。' : '通帳に反映しました。',

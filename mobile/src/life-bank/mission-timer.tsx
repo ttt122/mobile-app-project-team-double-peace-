@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -7,6 +8,7 @@ import { FocusTimerError, type Deposit, type FocusTimerSnapshot, type LifeBankSe
 import { componentSizes } from '@/theme/tokens';
 import { Action, BottomSheet, SuccessMark } from './interactions';
 import { ProgressFill } from './motion';
+import { NextMissionCard } from './next-mission';
 import { formatYen } from './overview';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
@@ -53,6 +55,7 @@ export function MissionTimerProvider({ children }: PropsWithChildren) {
   const [error, setError] = useState<string | null>(null);
   const [deposit, setDeposit] = useState<Deposit | null>(null);
   const [depositForId, setDepositForId] = useState<number | null>(null);
+  const [completedGoalId, setCompletedGoalId] = useState<number>();
   const version = useRef(0);
   const locked = useRef(false);
 
@@ -146,13 +149,14 @@ export function MissionTimerProvider({ children }: PropsWithChildren) {
       setTimer(await api.getFocusTimer());
       if (award) {
         setDeposit(award);
-        setDepositForId(completion === 'two-minute' || (originId !== null && timer.questId !== originId)
-          ? originId : null);
-        if (completion === 'full' && timer.questId === originId) {
+        const completedFullMission = completion === 'full' && (originId === null || timer.questId === originId);
+        setDepositForId(completedFullMission ? null : originId ?? timer.questId);
+        setCompletedGoalId(completedFullMission ? timer.mission.goalId ?? undefined : undefined);
+        if (completedFullMission) {
           setActiveMission(current => current && current.id === originId ? { ...current, status: 'done' } : current);
         }
         notifyCompletion();
-        onAwarded?.(award.amount);
+        if (completedFullMission) onAwarded?.(award.amount);
       } else {
         setError('このミッションに新しい入金はありません。');
       }
@@ -205,6 +209,11 @@ export function MissionTimerProvider({ children }: PropsWithChildren) {
               <Text style={typography.small}>{deposit.title}</Text>
             </View>
           </View>}
+          {deposit && !timer && depositForId === null && <NextMissionCard preferredGoalId={completedGoalId}
+            onOpen={questId => {
+              setVisible(false);
+              router.navigate({ pathname: '/quests', params: { quest: questId === undefined ? '' : String(questId), health: '' } });
+            }} />}
           {error && <Text accessibilityRole="alert" style={[typography.body, styles.error]}>{error}</Text>}
           {timer ? <>
             <Text style={typography.section}>{missionTitle}</Text>

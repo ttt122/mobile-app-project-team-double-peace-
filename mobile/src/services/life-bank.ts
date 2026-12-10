@@ -331,7 +331,7 @@ export function createLifeBankService(
 
     getGoalSkills: (goalId: number) => transact((repo) => getGoalSkills(repo, goalId)),
 
-    getFirstStep: () => transact(async (repo, now): Promise<FirstStep> => {
+    getFirstStep: (preferredGoalId?: number) => transact(async (repo, now): Promise<FirstStep> => {
       const goals = await repo.goals.list();
       const profile = (await repo.profile.get()) ?? defaultProfile;
       await generateToday(repo, goals, profile.dailyMinutes, now, energyMode);
@@ -364,7 +364,7 @@ export function createLifeBankService(
         }
         eligible.push(quest);
       }
-      const chosen = nextAction(eligible, energyMode);
+      const chosen = nextAction(eligible, energyMode, preferredGoalId);
       if (!chosen) return {
         kind: 'empty', action: goals.some((goal) => goal.status === 'active') ? 'add-missions' : 'create-goal',
         reason: '今すぐ始められるミッションがありません。',

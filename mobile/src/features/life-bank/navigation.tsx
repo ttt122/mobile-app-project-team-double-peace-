@@ -2,7 +2,7 @@ import { BlurTargetView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router/js-tabs';
 import { createRef, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
-import { Platform, Pressable, StyleSheet, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming,
@@ -14,7 +14,7 @@ import { MembershipNotice } from '@/life-bank/membership-notice';
 import { DockScrollContext } from '@/life-bank/dock-scroll';
 import { useLifeBank } from '@/life-bank/session';
 import { gap, motion, palette } from '@/life-bank/theme';
-import { layout } from '@/theme/tokens';
+import { colors, layout } from '@/theme/tokens';
 
 import { DockGlass, dockHeight, dockPath, edgeTabInset, sphereRise } from './navigation-glass';
 
@@ -237,7 +237,13 @@ function GlassTabBar({ state, emitter, navigateToTab, bottomOffset, blurTarget, 
                     left: tabCenter - touchWidth / 2, width: touchWidth,
                   }]}
                   onPress={() => selectTab(index)}
-                />
+                >
+                  <Text accessible={false} numberOfLines={1} adjustsFontSizeToFit
+                    style={[styles.tabLabel, { color: index === activeIndex
+                      ? dark ? colors.dark.gold : palette.goldInk
+                      : dark ? colors.dark.text : palette.muted },
+                    index === activeIndex && styles.selectedTabLabel]}>{tab.label}</Text>
+                </Pressable>
               );
             })}
           </View>
@@ -255,4 +261,7 @@ const styles = StyleSheet.create({
   tab: {
     position: 'absolute', top: 0, bottom: 0, minHeight: 48, borderRadius: 24,
   },
+  tabLabel: { position: 'absolute', left: 0, right: 0, bottom: 4, fontSize: 11,
+    lineHeight: 15, textAlign: 'center', fontWeight: '500' },
+  selectedTabLabel: { fontWeight: '700' },
 });

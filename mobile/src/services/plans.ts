@@ -71,7 +71,8 @@ export function buildAiBreakdown(title: string, abilityNote: string, draft: AiPl
 export function isIndependentAiGoal(goal: Pick<Goal, 'breakdown'>): boolean {
   try {
     const value: unknown = JSON.parse(goal.breakdown);
-    return !!value && typeof value === 'object' && 'questTemplates' in value && Array.isArray(value.questTemplates);
+    return !!value && typeof value === 'object' && (('questTemplates' in value && Array.isArray(value.questTemplates))
+      || ('coach' in value && !!value.coach && typeof value.coach === 'object' && 'version' in value.coach && value.coach.version === 1));
   } catch { return false; }
 }
 

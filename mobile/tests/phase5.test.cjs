@@ -25,7 +25,7 @@ test('T-23: simulated distance completes the example quest and credits its ledge
   const id = await api.createHealthQuest(1);
   assert.deepEqual(await repo.quests.find(id), {
     id, goalId: null, title: '1km走る', detail: '', skill: '', minutes: 10, reward: 500,
-    kind: 'health', completionType: 'distance', energy: 'any', targetKm: 1, status: 'todo', questDate: today,
+    kind: 'health', completionType: 'distance', coachMissionId: null, energy: 'any', targetKm: 1, status: 'todo', questDate: today,
     createdAt: now.getTime(), completedAt: null,
   });
   assert.deepEqual(await api.simulateHealth(sample), {

@@ -93,7 +93,7 @@ export function validateAiPlan(value: unknown): AiPlanDraft {
   };
 }
 
-async function requestLocalAi(endpoint: string, token: string, path: '/plan' | '/goal-question', input: AiPlanRequest, signal?: AbortSignal) {
+export async function requestLocalAi(endpoint: string, token: string, path: '/plan' | '/goal-question' | '/coach', input: unknown, signal?: AbortSignal) {
   if (!token.trim()) throw new LocalAiError('MacのAIサーバーに表示された接続コードを入力してください。');
   let url: URL;
   try {
@@ -115,7 +115,7 @@ async function requestLocalAi(endpoint: string, token: string, path: '/plan' | '
     });
     const body: unknown = await response.json();
     if (!response.ok) {
-      if (path === '/goal-question' && response.status === 404) {
+      if (path !== '/plan' && response.status === 404) {
         throw new LocalAiError('Macで最新版のAIサーバーを起動し直してください。');
       }
       const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
@@ -125,6 +125,7 @@ async function requestLocalAi(endpoint: string, token: string, path: '/plan' | '
     return body;
   } catch (error) {
     if (error instanceof LocalAiError) throw error;
+    if (signal?.aborted) throw new LocalAiError('AIへのリクエストを中止しました。');
     throw new LocalAiError(controller.signal.aborted
       ? 'AIの応答が時間内に返りませんでした。MacのOllamaを確認してください。'
       : 'MacのAIサーバーに接続できません。MacとスマホのWi-Fi、URL、サーバーの起動を確認してください。');

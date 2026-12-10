@@ -1,83 +1,381 @@
-import { useState, type Dispatch, type SetStateAction } from 'react';
-import { View } from 'react-native';
+import { router } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { Keyboard, StyleSheet, Text, View } from 'react-native';
 
-import { Action, Card, Copy, Field, styles } from '@/features/life-bank/ui';
-import { aiQuestSlots, type AiPlanDraft } from '@/services/local-ai';
+import type { Quest } from '@/data/models';
+import { Field } from '@/features/life-bank/ui';
+import {
+  attachCoachSteps, coachContextFromPlan, coachHorizonLabels, coachMissions, mergeCoachRoadmap,
+  moveCoachMission, readCoachMission, validateCoachPlan, type CoachHorizon, type CoachMilestone,
+  type CoachMission, type CoachPlan, type CoachRequest, type CoachResult,
+} from '@/services/coach';
+import { isDateKey, localDate } from '@/services/date';
 
-import { formatYen } from './overview';
+import { askCoach, CoachConnectionFields, useCoachConnection } from './coach-connection';
+import { CoachMissionEditor } from './coach-mission-editor';
+import { CoachMissionGuide } from './coach-mission';
+import { CoachTimeline, type CoachScroll, type RoadmapStatus } from './coach-timeline';
+import { Action, Press } from './interactions';
+import { Icon } from './icons';
+import { useLifeBank } from './session';
+import { corner, gap, palette, typography } from './theme';
 
-export function GoalChatPlan({ aiDraft, setAiDraft, period, disabled, onSave }: {
-  aiDraft: AiPlanDraft;
-  setAiDraft: Dispatch<SetStateAction<AiPlanDraft | null>>;
-  period: string;
-  disabled: boolean;
-  onSave: () => void;
+const messages = {
+  question: '次の質問を考えています', roadmap: '計画案を作成しています', steps: '詳細ロードマップを作成しています',
+  milestone: '到達点の修正案を作成しています', step: 'ステップの修正案を作成しています', mission: 'ミッションを具体化しています',
+};
+type Change = { plan: CoachPlan; label: string; draft?: CoachMission };
+type Generate = { request: CoachRequest; apply: (result: CoachResult) => void };
+type Selection = { horizon?: CoachHorizon; step?: string; mission?: string };
+
+export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, timerQuestId, readOnly, disabled, dirty = true,
+  externalPending, onClose, onCorrect, saveFailed }: {
+  title: string; plan: CoachPlan; onChange: (next: CoachPlan) => void; onSave: () => void; scroll: CoachScroll;
+  quests?: Quest[]; timerQuestId?: number | null; readOnly?: boolean; disabled?: boolean; dirty?: boolean; onClose?: () => void;
+  externalPending?: boolean; onCorrect?: () => void; saveFailed?: string | null;
 }) {
-  const [editAi, setEditAi] = useState(false);
+  const connection = useCoachConnection();
+  const { reducedMotion } = useLifeBank();
+  const [selection, setSelection] = useState<Selection>({});
+  const [offset, setOffset] = useState(0);
+  const [timelineOffset, setTimelineOffset] = useState(0);
+  const [pending, setPending] = useState<CoachRequest['op']>();
+  const [retry, setRetry] = useState<Generate>();
+  const [error, setError] = useState('');
+  const [settings, setSettings] = useState(false);
+  const [revision, setRevision] = useState(false);
+  const [instruction, setInstruction] = useState('');
+  const [revisionDeadline, setRevisionDeadline] = useState(plan.deadline);
+  const [revisionMinutes, setRevisionMinutes] = useState(String(plan.dailyMinutes));
+  const [change, setChange] = useState<Change>();
+  const [draft, setDraft] = useState<CoachMission>();
+  const [adding, setAdding] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  const positions = useRef([0, 0, 0, 0]);
+  const goTo = useRef<number | null>(null);
+  const wrapper = useRef(0);
 
-  function updateAiStage(index: number, value: string) {
-    setAiDraft(current => current && ({ ...current,
-      stages: current.stages.map((stage, position) => position === index ? value : stage) }));
+  useEffect(() => () => active.current?.abort(), []);
+
+  const milestone = plan.milestones.find(item => item.id === selection.horizon);
+  const step = milestone?.steps.find(item => item.id === selection.step);
+  const mission = step?.missions.find(item => item.id === selection.mission);
+  const depth = draft || mission ? 3 : step ? 2 : milestone ? 1 : 0;
+  const today = localDate(new Date());
+  const questByMission = new Map(quests?.map(quest => [quest.coachMissionId, quest]));
+  const context = coachContextFromPlan(title, plan);
+  const locked = (id: string) => {
+    const row = questByMission.get(id);
+    return !!row && (row.status !== 'todo' || row.id === timerQuestId);
+  };
+  const controlsDisabled = !!(disabled || pending || externalPending || change);
+  const editable = !readOnly;
+  const canApprove = !!plan.milestones[0].steps.length && !draft && !change;
+  const firstOpen = plan.milestones.find(item => !item.optional && (!item.steps.length
+    || item.steps.some(step => step.missions.some(item => questByMission.get(item.id)?.status !== 'done'))));
+  const statuses = quests ? plan.milestones.map((item): RoadmapStatus => {
+    const missions = item.steps.flatMap(step => step.missions);
+    const done = missions.filter(mission => questByMission.get(mission.id)?.status === 'done').length;
+    if (missions.length && done === missions.length) return '達成済み';
+    if (missions.some(mission => {
+      const quest = questByMission.get(mission.id);
+      return mission.date < today && (quest?.status === 'todo' || quest?.status === 'active');
+    })) return '期限超過';
+    if (missions.length && missions.every(mission => {
+      const status = questByMission.get(mission.id)?.status;
+      return status === 'done' || status === 'skipped';
+    })) return done ? '途中まで達成' : '予定のミッションなし';
+    if (item.id === firstOpen?.id || done > 0) return '取り組み中';
+    return '今後の予定';
+  }) : undefined;
+
+  function navigate(next: Selection, nextDepth: number) {
+    positions.current[depth] = scroll.y.get();
+    goTo.current = nextDepth < depth ? positions.current[nextDepth] : wrapper.current;
+    setSelection(next);
+    setError('');
+    setRetry(undefined);
+    setRevision(false);
+    setChange(undefined);
+    Keyboard.dismiss();
   }
 
-  function updateAiGuidance(field: 'successCriterion' | 'reviewAction', value: string) {
-    setAiDraft(current => current && ({ ...current, [field]: value }));
+  function restorePosition() {
+    if (goTo.current === null) return;
+    const y = goTo.current;
+    goTo.current = null;
+    // Let the new view finish layout before restoring the parent scroll position.
+    setTimeout(() => scroll.ref.current?.scrollTo({ y, animated: !reducedMotion }), 0);
   }
 
-  function updateAiSkill(index: number, value: string) {
-    setAiDraft(current => {
-      if (!current) return null;
-      const previous = current.skills[index];
-      return { ...current,
-        skills: current.skills.map((skill, position) => position === index ? value : skill),
-        quests: current.quests.map(quest => quest.skill === previous ? { ...quest, skill: value } : quest),
-      };
+  async function generate(job: Generate) {
+    if (active.current) return;
+    setError('');
+    setRetry(undefined);
+    Keyboard.dismiss();
+    if (!connection.token.trim()) {
+      setSettings(true);
+      setRetry(job);
+      setError('MacのAIサーバーに表示された接続コードを入力してください。');
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    setPending(job.request.op);
+    try {
+      const value = await askCoach(connection, job.request, controller.signal);
+      if (!controller.signal.aborted) job.apply(value);
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setRetry(job);
+        setError(cause instanceof Error ? cause.message : 'AIの応答を確認できませんでした。');
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setPending(undefined);
+      }
+    }
+  }
+
+  function cancel() {
+    active.current?.abort();
+    active.current = null;
+    setPending(undefined);
+  }
+
+  function loadSteps(item: CoachMilestone) {
+    if (!editable || item.steps.length) return;
+    void generate({ request: { op: 'steps', context, milestone: item, blockedTitles: coachMissions(plan).map(item => item.title),
+      startDay: plan.milestones[plan.milestones.indexOf(item) - 1]?.date ?? plan.start, targetDay: item.date },
+      apply: result => {
+        if ('steps' in result) onChange(attachCoachSteps(plan, item.id, result.steps, today));
+      },
     });
   }
 
-  function updateAiQuest(index: number, field: 'title' | 'detail' | 'skill', value: string) {
-    setAiDraft(current => current && ({ ...current,
-      quests: current.quests.map((quest, position) => position === index ? { ...quest, [field]: value } : quest) }));
+  function openMilestone(item: CoachMilestone) {
+    navigate({ horizon: item.id }, 1);
+    loadSteps(item);
   }
 
-  return (
-    <Card>
-      <Copy variant="sm" style={styles.bold}>AIの計画案を確認してください</Copy>
-      {!!period && <Copy variant="sm">目標期間 {period}</Copy>}
-      <Copy variant="xs" muted>所要時間・報酬・ミッション種別は既存の規則で決まります。</Copy>
-      {editAi ? <Field label="達成の判定基準" value={aiDraft.successCriterion}
-          onChangeText={value => updateAiGuidance('successCriterion', value)} maxLength={160} multiline />
-        : <Copy variant="sm">達成の判定基準：{aiDraft.successCriterion}</Copy>}
-      {editAi ? <Field label="週ごとの振り返り" value={aiDraft.reviewAction}
-          onChangeText={value => updateAiGuidance('reviewAction', value)} maxLength={160} multiline />
-        : <Copy variant="sm">週ごとの振り返り：{aiDraft.reviewAction}</Copy>}
-      {aiDraft.stages.map((stage, index) => editAi
-        ? <Field key={index} label={['長期目標', '中期目標', '短期目標', '月間目標', '週間目標'][index]}
-            value={stage} onChangeText={value => updateAiStage(index, value)} maxLength={160} multiline />
-        : <Copy key={index} variant="sm">{['長期', '中期', '短期', '月間', '週間'][index]}：{stage}</Copy>)}
-      <Copy variant="sm" style={styles.bold}>必要なスキル</Copy>
-      {aiDraft.skills.map((skill, index) => editAi
-        ? <Field key={index} label={`スキル${index + 1}`} value={skill}
-            onChangeText={value => updateAiSkill(index, value)} maxLength={40} />
-        : <Copy key={index} variant="sm">{index + 1}. {skill}</Copy>)}
-      <Copy variant="sm" style={styles.bold}>提案されたミッション</Copy>
-      {aiDraft.quests.map((quest, index) => editAi
-        ? <View key={index} style={{ gap: 8 }}>
-            <Field label={`ミッション${index + 1}の名前`} value={quest.title}
-              onChangeText={value => updateAiQuest(index, 'title', value)} maxLength={80} />
-            <Field label={`ミッション${index + 1}の説明`} value={quest.detail}
-              onChangeText={value => updateAiQuest(index, 'detail', value)} maxLength={200} multiline />
-            <Copy variant="xs" muted>{aiQuestSlots[quest.role].minutes}分 ・ {formatYen(aiQuestSlots[quest.role].reward)}{quest.role === 'focus' ? ' ・ タイマー必須' : ''}</Copy>
-            <View style={styles.row}>{aiDraft.skills.map(skill =>
-              <Action key={skill} label={skill} compact selected={quest.skill === skill}
-                tone={quest.skill === skill ? 'soft' : 'outline'}
-                onPress={() => updateAiQuest(index, 'skill', skill)} />)}</View>
-          </View>
-        : <Copy key={index} variant="sm">{index + 1}. {quest.title}（{quest.skill}・{aiQuestSlots[quest.role].minutes}分・{formatYen(aiQuestSlots[quest.role].reward)}{quest.role === 'focus' ? '・タイマー' : ''}）{quest.detail}</Copy>)}
-      <View style={styles.row}>
-        <Action label={editAi ? '編集を終える' : '案を編集'} tone="outline" disabled={disabled} onPress={() => setEditAi(value => !value)} />
-        <Action label="このAI計画で目標を作成" tone="gold" disabled={disabled} onPress={onSave} />
-      </View>
-    </Card>
-  );
+  function createDraft() {
+    if (!step || !milestone) return;
+    let number = 1;
+    while (step.missions.some(item => item.id === `${step.id}-m${number}`)) number += 1;
+    const date = today < plan.start ? plan.start : today > milestone.date ? milestone.date : today;
+    setDraft({ id: `${step.id}-m${number}`, date, title: '', objective: '', why: '', instructions: ['', ''],
+      doneWhen: '', level: 'beginner', minutes: 5, output: '', prerequisites: '', tools: [], next: '',
+      role: 'small', resourceId: '', resourceFocus: '', learningPrompt: '' });
+    setAdding(true);
+  }
+
+  function replaceMissions(next: CoachMission[]) {
+    const milestones = plan.milestones.map(item => item.id === milestone?.id
+      ? { ...item, steps: item.steps.map(item => item.id === step?.id ? { ...item, missions: next } : item) } : item);
+    return validateCoachPlan({ ...plan, milestones });
+  }
+
+  function writeMission(value: CoachMission) {
+    if (!step || locked(value.id)) return;
+    try {
+      const cleaned = { ...value, ...readCoachMission(value, plan.dailyMinutes, true) };
+      const next = adding ? [...step.missions, cleaned] : step.missions.map(item => item.id === value.id ? cleaned : item);
+      onChange(replaceMissions(next));
+      setSelection(current => ({ ...current, mission: cleaned.id }));
+      setDraft(undefined);
+      setAdding(false);
+      setError('');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'ミッションを確認してください。'); }
+  }
+
+  function revise(note = instruction) {
+    note = note.trim();
+    if (!note || controlsDisabled) return;
+    if (mission && step) {
+      if (locked(mission.id)) return;
+      void generate({ request: { op: 'mission', context, current: mission, step, instruction: note },
+        apply: result => {
+          if ('role' in result) {
+            const proposal = { ...result, id: mission.id, date: mission.date, brokenResource: result.resourceId === mission.resourceId ? mission.brokenResource : false };
+            setChange({ plan: replaceMissions(step.missions.map(item => item.id === mission.id ? proposal : item)),
+              label: 'ミッションの変更案', draft: proposal });
+          }
+        },
+      });
+    } else if (step || milestone) {
+      const item = step ?? milestone!;
+      void generate({ request: { op: step ? 'step' : 'milestone', context, current: item, instruction: note },
+        apply: result => {
+          if ('description' in result && !('role' in result)) {
+            const milestones = plan.milestones.map(card => card.id !== milestone?.id ? card : step
+              ? { ...card, steps: card.steps.map(item => item.id === step.id ? { ...item, ...result } : item) }
+              : { ...card, ...result });
+            setChange({ plan: validateCoachPlan({ ...plan, milestones }), label: 'ステップ・到達点の変更案' });
+          }
+        },
+      });
+    } else {
+      const deadline = revisionDeadline.trim();
+      const dailyMinutes = Number(revisionMinutes);
+      if ((deadline && (!isDateKey(deadline) || deadline < plan.start)) || !Number.isInteger(dailyMinutes) || dailyMinutes < 5 || dailyMinutes > 600) {
+        setError('終了日と、1日の時間（5〜600分）を確認してください。');
+        return;
+      }
+      const requestContext = { ...context, deadline, dailyMinutes };
+      void generate({ request: { op: 'roadmap', context: requestContext, instruction: note, current: plan.milestones },
+        apply: result => {
+          if ('milestones' in result) setChange({ plan: mergeCoachRoadmap(plan, requestContext, result), label: 'ロードマップの変更案' });
+        },
+      });
+    }
+  }
+
+  const row = mission && questByMission.get(mission.id);
+  const canOpenQuest = row && (row.status === 'todo' || row.status === 'active') && row.questDate <= today && !readOnly;
+
+  return <View style={styles.root} onLayout={({ nativeEvent }) => { wrapper.current = nativeEvent.layout.y; setOffset(nativeEvent.layout.y); }}>
+    <View key={depth} style={styles.body} onLayout={restorePosition}>
+      {!!depth && <Action label={depth === 1 ? '5段階のロードマップに戻る' : depth === 2 ? '到達点の詳細に戻る' : 'ミッション一覧に戻る'}
+        kind="text" disabled={!!pending || !!change} onPress={() => {
+          setDraft(undefined);
+          setAdding(false);
+          navigate(depth === 1 ? {} : depth === 2 ? { horizon: selection.horizon }
+            : { horizon: selection.horizon, step: selection.step }, depth - 1);
+        }} />}
+      {draft ? <CoachMissionEditor value={draft} onChange={setDraft} onSave={writeMission} disabled={controlsDisabled} onCancel={() => {
+        setDraft(undefined);
+        setAdding(false);
+        setError('');
+      }} /> : mission ? <>
+        <Text accessibilityRole="header" style={typography.section}>{mission.title}</Text>
+        <Text style={typography.small}>{mission.date.replaceAll('-', '/')} ・ {row?.status === 'done' ? '達成済み'
+          : row?.status === 'skipped' ? 'スキップ' : row?.status === 'active' ? '進行中' : mission.date < today ? '期限超過' : '予定'}</Text>
+        <CoachMissionGuide key={mission.id} mission={mission} />
+        {canOpenQuest && <Action label="今日のミッションで開く" kind="primary" onPress={() => {
+          onClose?.();
+          router.navigate({ pathname: '/quests', params: { quest: row.id } });
+        }} />}
+        {editable && !locked(mission.id) && <Action label="ミッションを編集" disabled={controlsDisabled}
+          onPress={() => { setAdding(false); setDraft(mission); setRevision(false); }} />}
+        {editable && !locked(mission.id) && step && step.missions.length > 1 &&
+          <Action label="このミッションを計画案から外す" kind="text" disabled={controlsDisabled} onPress={() => {
+            onChange(replaceMissions(step.missions.filter(item => item.id !== mission.id)));
+            navigate({ horizon: selection.horizon, step: selection.step }, 2);
+          }} />}
+      </> : step ? <>
+        <Text accessibilityRole="header" style={typography.section}>{step.title}</Text>
+        <Text style={typography.body}>{step.description}</Text>
+        <Text style={typography.small}>このステップの完了条件　{step.doneWhen}</Text>
+        {step.missions.map((item, index) => <View key={item.id} style={styles.card}>
+          <CoachRow title={item.title} description={`${item.date.slice(5).replace('-', '/')} ・ ${item.minutes}分`}
+            onPress={() => navigate({ ...selection, mission: item.id }, 3)} disabled={controlsDisabled} />
+          {editable && step.missions.length > 1 && <View style={styles.row}>
+            {index > 0 && <Action label="順序を上へ" kind="text" disabled={controlsDisabled}
+              onPress={() => onChange(replaceMissions(moveCoachMission(step.missions, index, -1)))} />}
+            {index < step.missions.length - 1 && <Action label="順序を下へ" kind="text" disabled={controlsDisabled}
+              onPress={() => onChange(replaceMissions(moveCoachMission(step.missions, index, 1)))} />}
+          </View>}
+        </View>)}
+        {editable && step.missions.length < 8 && <Action label="ミッションを追加" onPress={createDraft} disabled={controlsDisabled} />}
+      </> : milestone ? <>
+        <Text style={typography.small}>{coachHorizonLabels[milestone.id]} ・ {milestone.date.replaceAll('-', '/')}まで</Text>
+        <Text accessibilityRole="header" style={typography.section}>{milestone.title}</Text>
+        <Text style={typography.body}>{milestone.description}</Text>
+        <Text style={typography.small}>到達したと分かること　{milestone.doneWhen}</Text>
+        {milestone.steps.map((item, index) => <View key={item.id} style={styles.card}>
+          <Text style={typography.small}>ステップ {index + 1}</Text>
+          <CoachRow title={item.title} description={item.description} disabled={controlsDisabled}
+            onPress={() => navigate({ horizon: milestone.id, step: item.id }, 2)} />
+        </View>)}
+        {!milestone.steps.length && editable && !pending &&
+          <Action label="詳細ロードマップを作る" disabled={controlsDisabled} onPress={() => loadSteps(milestone)} />}
+      </> : <>
+        <Text accessibilityRole="header" style={typography.section}>ゴールまでのロードマップ</Text>
+        <Text style={typography.body}>{plan.summary}</Text>
+        <Text style={typography.strong}>最終ゴール　{plan.success}</Text>
+        {plan.assumptions.map(item => <Text key={item} style={typography.small}>計画上の仮定　{item}</Text>)}
+        <View onLayout={({ nativeEvent }) => setTimelineOffset(nativeEvent.layout.y)}>
+          <CoachTimeline milestones={plan.milestones} scroll={scroll} offset={offset + timelineOffset}
+            statuses={statuses} onOpen={item => { if (!controlsDisabled) openMilestone(item); }} />
+        </View>
+        <Text style={typography.small}>振り返り　{plan.review}</Text>
+        {!!onCorrect && <Action label="インタビューの回答を修正" kind="text" disabled={controlsDisabled} onPress={onCorrect} />}
+      </>}
+      {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
+      {!!saveFailed && <Text style={styles.error} accessibilityRole="alert">{saveFailed}</Text>}
+      {!!pending && <View style={styles.card}>
+        <Text accessibilityLiveRegion="polite" style={typography.body}>{messages[pending]}…</Text>
+        <Action label="AIの生成を中止" kind="text" onPress={cancel} />
+      </View>}
+      {!!retry && !pending && <View style={styles.row}>
+        <Action label="再試行する" onPress={() => { void generate(retry); }} />
+        <Action label="AI接続を設定" kind="text" onPress={() => setSettings(value => !value)} />
+      </View>}
+      {settings && !externalPending && <CoachConnectionFields disabled={!!pending} />}
+      {editable && !draft && !change && (!mission || !locked(mission.id)) &&
+        <Action label={revision ? '修正依頼を閉じる' : 'AIに修正を頼む'} kind="text" disabled={controlsDisabled}
+          onPress={() => { setRevision(value => !value); setInstruction(''); setRevisionDeadline(plan.deadline); setRevisionMinutes(String(plan.dailyMinutes)); }} />}
+      {revision && !change && !draft && <View style={styles.card}>
+        {!depth && <>
+          <Field label="終了日（YYYY-MM-DD、未定は空欄）" value={revisionDeadline} onChangeText={setRevisionDeadline}
+            maxLength={10} editable={!controlsDisabled} />
+          <Field label="1日に使える時間（分）" value={revisionMinutes} onChangeText={setRevisionMinutes}
+            maxLength={3} inputMode="numeric" editable={!controlsDisabled} />
+          <Text style={typography.small}>詳細を作成済みの段階とミッションは保持します。期間や時間を縮めるときは、先に予定を調整してください。</Text>
+        </>}
+        <Field label="どう変えたいですか？" value={instruction} onChangeText={setInstruction} maxLength={240}
+          multiline placeholder="例：無料で使える教材を増やして" editable={!controlsDisabled} />
+        {!!mission && <View style={styles.row}>
+          {['もっとやさしく', '短い作業にする', '実践の練習を増やす', '学習プロンプトを改善'].map(note =>
+            <Action key={note} label={note} kind="text" onPress={() => revise(note)} disabled={controlsDisabled} />)}
+        </View>}
+        <Action label="変更案を作る" onPress={() => revise()} disabled={controlsDisabled || !instruction.trim()} />
+      </View>}
+      {change && <View style={styles.card}>
+        <Text style={typography.section}>{change.label}</Text>
+        {change.draft ? <CoachMissionGuide mission={change.draft} /> : <>
+          {!depth && <Text style={typography.body}>{change.plan.summary}</Text>}
+          {change.plan.milestones.filter(item => !selection.horizon || item.id === selection.horizon).map(item =>
+            <View key={item.id} style={styles.card}>
+              <Text style={typography.strong}>{item.title} ・ {item.date}</Text>
+              <Text style={typography.small}>{item.description}</Text>
+              {!!selection.step && item.steps.filter(step => step.id === selection.step).map(step =>
+                <Text key={step.id} style={typography.body}>{step.title}　{step.description}</Text>)}
+            </View>)}
+        </>}
+        <Action label="この変更案を反映" kind="primary" onPress={() => {
+          onChange(change.plan);
+          setChange(undefined);
+          setRevision(false);
+        }} />
+        <Action label="前の案を使う" kind="text" onPress={() => setChange(undefined)} />
+      </View>}
+      {editable && dirty && !draft && <Action label={quests ? '変更を承認して保存' : 'この計画を承認して保存'} kind="primary"
+        onPress={onSave} disabled={controlsDisabled || !canApprove} />}
+    </View>
+  </View>;
 }
+
+function CoachRow({ title, description, disabled, onPress }: {
+  title: string; description: string; disabled?: boolean; onPress: () => void;
+}) {
+  return <Press onPress={onPress} disabled={disabled} style={styles.link}>
+    <View style={styles.fill}>
+      <Text style={typography.strong}>{title}</Text>
+      <Text style={typography.small}>{description}</Text>
+    </View>
+    <Icon name="chevron" color={palette.goldInk} size={14} />
+  </Press>;
+}
+
+const styles = StyleSheet.create({
+  root: { width: '100%' },
+  body: { gap: gap(3) },
+  card: { gap: gap(2), padding: gap(3), borderWidth: 1, borderColor: palette.line,
+    borderRadius: corner.panel, backgroundColor: palette.surface },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: gap(1) },
+  link: { flexDirection: 'row', minHeight: 44, alignItems: 'center', justifyContent: 'space-between', gap: gap(2) },
+  fill: { flex: 1, gap: gap(1) },
+  error: { ...typography.body, color: palette.danger },
+});

@@ -8,6 +8,7 @@ import { Icon } from './icons';
 import { Action, BottomSheet, Press, Pulse, SuccessMark, SwipeConfirm } from './interactions';
 import { amountNumber, formatYen, yenUnit } from './overview';
 import { MissionTimerPanel, TimerProgressText, useMissionTimer } from './mission-timer';
+import { NextMissionCard } from './next-mission';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 
@@ -58,9 +59,9 @@ export function QuestList({ quests, onSelect, embedded = false, featuredId }: {
   );
 }
 
-export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
+export function QuestDetails({ quest, onClose, onAwarded, onHealth, onNext }: {
   quest: Quest; onClose: () => void; onAwarded: (amount: number) => void;
-  onHealth: () => void;
+  onHealth: () => void; onNext: (questId?: number) => void;
 }) {
   const { demo, complete } = useLifeBank();
   const { run, busy, error } = useLifeBankProvider();
@@ -137,6 +138,7 @@ export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
             )}
           </>
         ) : <Text style={typography.muted}>{statusLabels[quest.status]}</Text>}
+        {quest.status === 'done' && <NextMissionCard preferredGoalId={quest.goalId ?? undefined} onOpen={onNext} />}
       </ScrollView>
     </BottomSheet>
   );

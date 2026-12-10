@@ -79,6 +79,31 @@ test('First Step preserves an active timer and recomputes after cancellation and
   assert.equal((await api.getFirstStep()).kind, 'empty');
 });
 
+test('Next mission prefers the same active goal and falls back after goal completion', async (t) => {
+  const { api, repo } = await setup(t);
+  async function goal(title) {
+    const created = await repo.goals.create({ title, category: '技術・キャリア', deadline: '',
+      breakdown: JSON.stringify(buildBreakdown(title, '技術・キャリア', '')), createdAt: Date.now() });
+    return created.lastInsertRowId;
+  }
+  const firstGoal = await goal('目標A');
+  const nextGoal = await goal('目標B');
+  async function mission(goalId, title, minutes) {
+    return (await repo.quests.create({ title, detail: '', skill: '', kind: 'normal', energy: 'any',
+      minutes, reward: 100, goalId, questDate: '2026-12-04', createdAt: Date.now() })).lastInsertRowId;
+  }
+  const completed = await mission(firstGoal, '達成した行動', 1);
+  const sameGoal = await mission(firstGoal, '同じ目標の次の行動', 10);
+  const otherGoal = await mission(nextGoal, '次の目標の行動', 2);
+  await api.completeQuest(completed);
+  assert.equal((await api.getFirstStep()).mission.id, otherGoal);
+  assert.equal((await api.getFirstStep(firstGoal)).mission.id, sameGoal);
+  await api.setGoalStatus(firstGoal, 'done');
+  assert.equal((await api.getFirstStep(firstGoal)).mission.id, otherGoal);
+  await api.setGoalStatus(nextGoal, 'done');
+  assert.equal((await api.getFirstStep(firstGoal)).kind, 'empty');
+});
+
 test('First Step provides the distance action for a health mission', async (t) => {
   const { api } = await setup(t);
   const id = await api.createHealthQuest(0.1);

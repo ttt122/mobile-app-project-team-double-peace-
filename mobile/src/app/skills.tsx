@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Goal } from '@/data/models';
@@ -7,6 +8,7 @@ import { MissionProgress, PlanRoadmap, SkillRoadmap } from '@/life-bank/goal-roa
 import { Icon } from '@/life-bank/icons';
 import { Action, BottomSheet, Press } from '@/life-bank/interactions';
 import { Reveal } from '@/life-bank/motion';
+import { NextMissionCard } from '@/life-bank/next-mission';
 import { Empty, Page } from '@/life-bank/page';
 import { useLifeBank } from '@/life-bank/session';
 import { corner, gap, palette, typography } from '@/life-bank/theme';
@@ -19,9 +21,13 @@ const status: Record<Goal['status'], string> = { active: '進行中', done: '達
 
 export default function GoalsScreen() {
   const { overview, demo } = useLifeBank();
-  const [selectedId, setSelectedId] = useState<number>();
+  const { goal: goalParam } = useLocalSearchParams<{ goal?: string }>();
   const goals = overview?.goals ?? [];
-  const selected = goals.find(goal => goal.id === selectedId);
+  const selected = goals.find(goal => goal.id === Number(goalParam));
+
+  function closeDetails() {
+    router.setParams({ goal: '' });
+  }
 
   return (
     <>
@@ -29,7 +35,7 @@ export default function GoalsScreen() {
         {!demo && overview && <GoalChatLauncher label={goals.length ? '目標を追加' : '目標を作成する'} />}
         {goals.length === 0 ? <Empty icon="skills" title="登録された目標はありません" /> : goals.map(goal => (
           <Reveal key={goal.id}>
-            <Press style={styles.goal} onPress={() => setSelectedId(goal.id)}>
+            <Press style={styles.goal} onPress={() => router.setParams({ goal: String(goal.id) })}>
               <View style={styles.goalHeader}>
                 <View style={styles.copy}>
                   <Text style={typography.small}>{isIndependentAiGoal(goal) ? 'AI計画' : goal.category} ・ {status[goal.status]}</Text>
@@ -42,12 +48,17 @@ export default function GoalsScreen() {
           </Reveal>
         ))}
       </Page>
-      {selected && <GoalDetails key={selected.id} goal={selected} demo={demo} onClose={() => setSelectedId(undefined)} />}
+      {selected && <GoalDetails key={selected.id} goal={selected} demo={demo} onClose={closeDetails}
+        onNext={questId => {
+          closeDetails();
+          router.navigate({ pathname: '/quests', params: { quest: questId === undefined ? '' : String(questId), health: '' } });
+        }} />}
     </>
   );
 }
 
-function GoalDetails({ goal, demo, onClose }: { goal: LifeBankState['goals'][number]; demo: boolean; onClose: () => void }) {
+function GoalDetails({ goal, demo, onClose, onNext }: { goal: LifeBankState['goals'][number]; demo: boolean;
+  onClose: () => void; onNext: (questId?: number) => void }) {
   const load = useCallback((api: LifeBankService) => api.getGoalSkills(goal.id), [goal.id]);
   const result = useServiceQuery(load, !demo);
   const plan = result.status === 'ready' ? result.value : null;
@@ -67,6 +78,8 @@ function GoalDetails({ goal, demo, onClose }: { goal: LifeBankState['goals'][num
             <Text style={typography.body}>{breakdown.successCriterion}</Text>
           </View>}
         </View>
+        {(goal.status === 'done' || (goal.status === 'active' && goal.progress.done > 0)) &&
+          <NextMissionCard preferredGoalId={goal.id} onOpen={onNext} />}
         {!demo && (result.status === 'loading' ?
           <Text style={typography.muted}>計画を読み込んでいます…</Text>
           : result.status === 'error' ?

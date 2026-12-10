@@ -142,7 +142,7 @@ function DockGlyph({ path, index, color, tabCenter, center, presence, iconPositi
     return { opacity: 1 - presence.get() * Math.max(sphereOpacity, 1 - distance / 32) };
   });
 
-  return <AnimatedPath d={path} x={tabCenter - 12} y={dockHeight / 2 - 12} fill="none"
+  return <AnimatedPath d={path} x={tabCenter - 12} y={dockHeight / 2 - 18} fill="none"
     stroke={color} strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round" animatedProps={animatedProps} />;
 }
 

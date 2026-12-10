@@ -5,6 +5,7 @@ import { useLifeBank as useService } from '@/features/life-bank/state';
 import { Field } from '@/features/life-bank/ui';
 import type { HealthSimInput, HealthSimResult } from '@/services/life-bank';
 import { Action, BottomSheet } from './interactions';
+import { NextMissionCard } from './next-mission';
 import { formatYen } from './overview';
 import { useLifeBank } from './session';
 import { gap, palette, typography } from './theme';
@@ -14,9 +15,9 @@ function readNumber(input: string) {
   return /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
 }
 
-export function HealthPanel({ health, onClose }: { health: HealthSimInput; onClose: () => void }) {
+export function HealthPanel({ health, onClose, onNext }: { health: HealthSimInput; onClose: () => void; onNext: (questId?: number) => void }) {
   const { run, busy, error: serviceError } = useService();
-  const { notifyCompletion } = useLifeBank();
+  const { notifyCompletion, overview } = useLifeBank();
   const [distance, setDistance] = useState(String(health.runKm));
   const [result, setResult] = useState<HealthSimResult['deposits']>([]);
   const [notice, setNotice] = useState('');
@@ -51,6 +52,8 @@ export function HealthPanel({ health, onClose }: { health: HealthSimInput; onClo
           <Text style={typography.strong}>{notice}</Text>
           {result.map(deposit => <Text key={deposit.questId} style={typography.body}>{deposit.title}　+{formatYen(deposit.amount)}</Text>)}
         </View>}
+        {result.length > 0 && <NextMissionCard preferredGoalId={overview?.quests.find(quest => quest.id === result[0].questId)?.goalId ?? undefined}
+          onOpen={onNext} />}
       </ScrollView>
     </BottomSheet>
   );

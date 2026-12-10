@@ -164,9 +164,10 @@ function pickFromTemplates(
   return [micro, ...selected];
 }
 
-export function nextAction(quests: readonly Quest[], mode: EnergyMode = 'normal'): Quest | undefined {
+export function nextAction(quests: readonly Quest[], mode: EnergyMode = 'normal', preferredGoalId?: number): Quest | undefined {
   return quests.filter(({ status }) => status === 'todo' || status === 'active')
-    .sort((a, b) => a.minutes - b.minutes
+    .sort((a, b) => Number(b.goalId === preferredGoalId) - Number(a.goalId === preferredGoalId)
+      || a.minutes - b.minutes
       || Number(b.status === 'active') - Number(a.status === 'active')
       || Number(b.energy === mode || b.energy === 'any') - Number(a.energy === mode || a.energy === 'any')
       || a.id - b.id)[0];

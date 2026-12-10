@@ -172,7 +172,10 @@ export default function MoreScreen() {
             <View style={styles.row}>
               <Action label="計画を見る" compact onPress={() => openPlan(goal.id)} />
               {goal.status === 'active'
-                ? <Action label="達成にする" compact tone="outline" disabled={busy} onPress={() => { void run((api) => api.setGoalStatus(goal.id, 'done')); }} />
+                ? <Action label="達成にする" compact tone="outline" disabled={busy} onPress={() => {
+                    void run(api => api.setGoalStatus(goal.id, 'done'),
+                      () => router.navigate({ pathname: '/skills', params: { goal: String(goal.id) } }));
+                  }} />
                 : <Action label="進行中に戻す" compact tone="outline" disabled={busy} onPress={() => { void run((api) => api.setGoalStatus(goal.id, 'active')); }} />}
               {goal.status !== 'archived' && <Action label="アーカイブ" compact tone="outline" disabled={busy} onPress={() => { void run((api) => api.setGoalStatus(goal.id, 'archived')); }} />}
               <Action label="削除" compact tone="outline" disabled={busy} onPress={() => confirmDelete(goal)} />

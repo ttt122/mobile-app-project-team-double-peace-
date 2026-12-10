@@ -2,10 +2,10 @@
 import { router } from 'expo-router';
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
-  type ComponentRef, type PropsWithChildren,
+  type PropsWithChildren,
 } from 'react';
 import {
-  Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View,
 } from 'react-native';
 import Animated, {
   cancelAnimation, Easing, Keyframe, useAnimatedStyle, useSharedValue,
@@ -15,19 +15,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { useLifeBank as useStore } from '@/features/life-bank/state';
-import { Field } from '@/features/life-bank/ui';
-import { goalPeriodLabel, type GoalPeriod } from '@/services/date';
+import { goalPeriodLabel, localDate, type GoalPeriod } from '@/services/date';
+import { attachCoachSteps, coachQuestionLimit, coachStageStart, createCoachPlan, mergeCoachRoadmap, updateCoachAnswer, validateCoachPlan,
+  type CoachAnswer, type CoachContext, type CoachPlan, type CoachQuestion, type CoachRequest,
+} from '@/services/coach';
 import type { LifeBankState } from '@/services/life-bank';
-import {
-  goalChatHistoryLimit, requestLocalAiPlan, requestLocalAiQuestion,
-  type AiPlanDraft, type AiPlanRequest,
-} from '@/services/local-ai';
 import { layout } from '@/theme/tokens';
 
+import { askCoach, CoachConnectionContext, CoachConnectionFields, useCoachConnection } from './coach-connection';
+import { useCoachScroll } from './coach-timeline';
 import { GoalChatPlan } from './goal-chat-plan';
 import { GoalPeriodCalendar } from './goal-period-calendar';
 import { Icon } from './icons';
-import { Press } from './interactions';
+import { Action, Press } from './interactions';
 import { MotionInput } from './motion';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
@@ -61,14 +61,15 @@ export function GoalChatProvider({ children }: PropsWithChildren) {
 
   return (
     <GoalChatContext.Provider value={launch}>
-      {children}
-      {!demo && state && <GoalChat key={session} visible={open} profile={state.profile}
-        url={url} setUrl={setUrl} token={token} setToken={setToken} onClose={close}
-        onCreated={() => {
-          close();
-          setSession(current => current + 1);
-          router.navigate('/skills');
-        }} />}
+      <CoachConnectionContext.Provider value={{ url, token, setUrl, setToken }}>
+        {children}
+        {!demo && state && <GoalChat key={session} visible={open} profile={state.profile} onClose={close}
+          onCreated={() => {
+            close();
+            setSession(current => current + 1);
+            router.navigate('/skills');
+          }} />}
+      </CoachConnectionContext.Provider>
     </GoalChatContext.Provider>
   );
 }
@@ -88,58 +89,101 @@ export function GoalChatLauncher({ label = '目標を追加' }: { label?: string
 }
 
 type Message = { role: 'ai' | 'user'; text: string };
-type Phase = 'title' | 'period' | 'connect' | 'answer' | 'review';
-type Request = { kind: 'question' | 'plan'; input: AiPlanRequest };
+type Phase = 'title' | 'period' | 'connect' | 'answer' | 'correction' | 'review';
 const initialMessages: Message[] = [{ role: 'ai', text: 'どんな目標を達成したいですか？ まずは一言で教えてください。' }];
 const goalIdeas = ['家計簿アプリを作りたい', '運動を習慣にしたい', '資格の勉強を始めたい'];
 const emptyPeriod: GoalPeriod = { startDate: '', deadline: '' };
-const skipQuestion = '今の内容で計画を作る';
 
-function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onCreated }: {
-  visible: boolean; profile: LifeBankState['profile']; url: string; setUrl: (url: string) => void;
-  token: string; setToken: (token: string) => void; onClose: () => void; onCreated: () => void;
+function GoalChat({ visible, profile, onClose, onCreated }: {
+  visible: boolean; profile: LifeBankState['profile']; onClose: () => void; onCreated: () => void;
 }) {
-  const { run, busy } = useStore();
+  const { run, read, busy, error: serviceError } = useStore();
   const { reducedMotion } = useLifeBank();
+  const connection = useCoachConnection();
   const [messages, setMessages] = useState(initialMessages);
   const [phase, setPhase] = useState<Phase>('title');
   const [title, setTitle] = useState('');
   const [period, setPeriod] = useState(emptyPeriod);
+  const [periodChosen, setPeriodChosen] = useState(false);
+  const [loadedDraft, setLoadedDraft] = useState(false);
   const [value, setValue] = useState('');
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [conversation, setConversation] = useState<string[]>([]);
-  const [draft, setDraft] = useState<AiPlanDraft | null>(null);
-  const [draftVersion, setDraftVersion] = useState(0);
-  const [pending, setPending] = useState<Request['kind'] | null>(null);
-  const [failed, setFailed] = useState<Request | null>(null);
+  const [question, setQuestion] = useState<CoachQuestion>();
+  const [answers, setAnswers] = useState<CoachAnswer[]>([]);
+  const [correction, setCorrection] = useState<CoachAnswer>();
+  const [plan, setPlan] = useState<CoachPlan>();
+  const [pending, setPending] = useState<CoachRequest['op']>();
+  const [failed, setFailed] = useState<CoachRequest>();
   const [error, setError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showAnswers, setShowAnswers] = useState(false);
+  const [work, setWork] = useState(false);
   const request = useRef<AbortController | null>(null);
   const saving = useRef(false);
-  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const target = useRef<'end' | 'plan' | 'settings' | 'error' | 'calendar' | null>(null);
+  const hadDraft = useRef(false);
+  const scroll = useCoachScroll();
+  const target = useRef<'end' | 'plan' | 'settings' | 'calendar' | null>(null);
+  const [planY, setPlanY] = useState(0);
+  const { ref, viewport, height } = scroll;
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    if (!visible || loadedDraft) return;
+    let mounted = true;
+    void read(api => api.getCoachDraft()).then(draft => {
+      if (!mounted || !draft) return;
+      const { context } = draft;
+      setTitle(context.title);
+      setPeriod({ startDate: context.start, deadline: context.deadline });
+      setPeriodChosen(draft.periodChosen);
+      setAnswers(context.answers);
+      setMessages(draft.messages);
+      setQuestion(draft.question);
+      setPlan(draft.plan);
+      setPhase(draft.plan ? 'review' : draft.question ? 'answer' : draft.periodChosen ? 'connect' : 'period');
+      target.current = draft.plan ? 'plan' : 'end';
+      hadDraft.current = true;
+    }).catch(() => {
+      if (mounted) setError('前の計画案を読み込めませんでした。');
+    }).finally(() => {
+      if (mounted) setLoadedDraft(true);
+    });
+    return () => { mounted = false; };
+  }, [loadedDraft, read, visible]);
+
+  useEffect(() => {
+    if (!loadedDraft || saving.current || (!title && !hadDraft.current)) return;
+    hadDraft.current = !!title;
+    const draft = title ? { context: { title, start: period.startDate || localDate(new Date()), deadline: period.deadline,
+      dailyMinutes: profile.dailyMinutes, abilityNote: profile.abilityNote, answers },
+      periodChosen, messages: messages.slice(-40), question, plan } : null;
+    let mounted = true;
+    void read(api => api.saveCoachDraft(draft)).catch(() => {
+      if (mounted) setError('計画案を端末に保存できませんでした。');
+    });
+    return () => { mounted = false; };
+  }, [answers, loadedDraft, messages, period, periodChosen, plan, profile.abilityNote, profile.dailyMinutes, question, read, title]);
 
   function addMessages(...next: Message[]) {
     target.current = 'end';
     setMessages(current => [...current, ...next]);
   }
 
-  function scrollToBlock(block: 'plan' | 'settings' | 'error' | 'calendar', y: number) {
+  function scrollToBlock(block: typeof target.current, y: number) {
     if (target.current === block) {
       target.current = null;
-      scroll.current?.scrollTo({ y, animated: !reducedMotion });
+      ref.current?.scrollTo({ y, animated: !reducedMotion });
     }
   }
 
-  function baseInput(dates: GoalPeriod): AiPlanRequest {
-    return { title, ...dates, abilityNote: profile.abilityNote, dailyMinutes: profile.dailyMinutes };
+  function context(dates = period, current = answers): CoachContext {
+    return { title, start: dates.startDate || localDate(new Date()), deadline: dates.deadline,
+      dailyMinutes: profile.dailyMinutes, abilityNote: profile.abilityNote, answers: current };
   }
 
-  async function send(next: Request) {
+  async function send(next: CoachRequest) {
     if (request.current) return;
-    if (!token.trim()) {
+    if (!connection.token.trim()) {
       target.current = 'settings';
       setSettingsOpen(true);
       setFailed(next);
@@ -147,82 +191,105 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
       return;
     }
     const controller = new AbortController();
+    let retry = next;
     request.current = controller;
     Keyboard.dismiss();
     setSettingsOpen(false);
     setError('');
-    setFailed(null);
-    setPending(next.kind);
+    setFailed(undefined);
+    setPending(next.op);
     try {
-      if (next.kind === 'question') {
-        const result = await requestLocalAiQuestion(url, token, next.input, controller.signal);
-        if (controller.signal.aborted) return;
-        addMessages({ role: 'ai', text: result.question });
-        setConversation([result.question]);
-        setSuggestions(result.suggestions);
-        setPhase('answer');
-      } else {
-        const plan = await requestLocalAiPlan(url, token, next.input, controller.signal);
-        if (controller.signal.aborted) return;
-        addMessages({ role: 'ai', text: draft ? 'ご希望を反映した計画案です。' : 'お話をもとに、最初の計画案を作りました。' });
+      const result = await askCoach(connection, next, controller.signal);
+      if (controller.signal.aborted) return;
+      if (next.op === 'question') {
+        if ('ready' in result) {
+          request.current = null;
+          setPending(undefined);
+          await send({ op: 'roadmap', context: next.context });
+        } else if ('topic' in result) {
+          addMessages({ role: 'ai', text: result.question });
+          setQuestion(result);
+          setPhase('answer');
+        }
+      } else if (next.op === 'roadmap' && 'milestones' in result) {
+        const roadmap = plan ? mergeCoachRoadmap(plan, next.context, result) : createCoachPlan(next.context, result);
+        addMessages({ role: 'ai', text: plan ? '回答を反映し、詳細が未作成の段階を見直しました。' : 'お話を元に、5段階の計画案を作りました。' });
         target.current = 'plan';
-        setDraft(plan);
-        setDraftVersion(current => current + 1);
+        setPlan(roadmap);
         setPhase('review');
+        if (!roadmap.milestones[0].steps.length) {
+          const first = roadmap.milestones[0];
+          retry = { op: 'steps', context: next.context, milestone: first, blockedTitles: [], starter: true,
+            startDay: coachStageStart(roadmap, 'week', localDate(new Date())), targetDay: first.date };
+          setPending('steps');
+          const steps = await askCoach(connection, retry, controller.signal);
+          if (!controller.signal.aborted && 'steps' in steps) setPlan(validateCoachPlan(attachCoachSteps(roadmap, 'week', steps.steps, localDate(new Date()))));
+        }
+      } else if (plan && next.op === 'steps' && 'steps' in result) {
+        setPlan(validateCoachPlan(attachCoachSteps(plan, 'week', result.steps, localDate(new Date()))));
       }
     } catch (cause) {
       if (!controller.signal.aborted) {
-        target.current = 'error';
-        setFailed(next);
-        setError(cause instanceof Error ? cause.message : 'AIの応答を取得できませんでした。');
+        target.current = plan || retry.op === 'steps' ? 'plan' : 'end';
+        setFailed(retry);
+        setError(cause instanceof Error ? cause.message : 'AIの応答を確認できませんでした。');
       }
     } finally {
-      if (request.current === controller) request.current = null;
-      if (!controller.signal.aborted) setPending(null);
+      if (request.current === controller) {
+        request.current = null;
+        setPending(undefined);
+      }
     }
   }
 
   function selectPeriod(dates: GoalPeriod) {
     setPeriod(dates);
+    setPeriodChosen(true);
     addMessages({ role: 'user', text: goalPeriodLabel(dates) || '期間は未定' });
     setPhase('connect');
-    const next: Request = { kind: 'question', input: baseInput(dates) };
-    if (token.trim()) void send(next);
-    else {
-      target.current = 'settings';
-      setFailed(next);
-      setSettingsOpen(true);
-    }
+    void send({ op: 'question', context: context(dates) });
+  }
+
+  function acceptAnswer(answer: string) {
+    if (request.current || saving.current || (phase !== 'answer' && phase !== 'correction')) return;
+    const item = phase === 'correction' ? correction && { ...correction, choices: [] } : question;
+    if (!item) return;
+    const next = updateCoachAnswer(answers, item, answer);
+    setAnswers(next);
+    setValue('');
+    setCorrection(undefined);
+    addMessages({ role: 'user', text: answer || 'この質問を飛ばす' });
+    setShowAnswers(false);
+    const op = (phase === 'correction' && plan) || next.length >= coachQuestionLimit ? 'roadmap' : 'question';
+    setPhase(plan ? 'review' : 'connect');
+    void send({ op, context: context(period, next) });
   }
 
   function submit(text = value) {
-    const answer = text.trim();
-    if (!answer || request.current || saving.current || phase === 'connect' || phase === 'period') return;
-    setError('');
+    const input = text.trim();
+    if (!input || request.current || saving.current) return;
     if (phase === 'title') {
-      setTitle(answer);
+      setTitle(input);
       Keyboard.dismiss();
-      addMessages({ role: 'user', text: answer }, { role: 'ai', text: 'いつからいつまで取り組みますか？ カレンダーで開始日と終了日を選んでください。' });
-      target.current = 'calendar';
+      setValue('');
+      addMessages({ role: 'user', text: input }, { role: 'ai', text: 'いつまでに達成したいですか？ 期間は未定でも始められます。' });
       setPhase('period');
-    } else {
-      const history = [...conversation, answer].slice(-goalChatHistoryLimit);
-      setConversation(history);
-      addMessages({ role: 'user', text: answer });
-      void send({ kind: 'plan', input: { ...baseInput(period), conversation: history, previousPlan: draft ?? undefined } });
-    }
-    setValue('');
+      target.current = 'calendar';
+    } else acceptAnswer(input);
   }
 
-  async function save() {
-    if (!draft || pending || busy || saving.current || failed) return;
-    saving.current = true;
+  function cancel() {
+    request.current?.abort();
+    request.current = null;
+    setPending(undefined);
+    if (plan) setPhase('review');
+    else if (question) setPhase('answer');
+  }
+
+  function close() {
+    cancel();
     Keyboard.dismiss();
-    try {
-      await run(api => api.createGoalFromAiPlan({ title, ...period }, draft), onCreated);
-    } finally {
-      saving.current = false;
-    }
+    onClose();
   }
 
   function reset() {
@@ -231,30 +298,35 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
     setPhase('title');
     setTitle('');
     setPeriod(emptyPeriod);
+    setPeriodChosen(false);
     setValue('');
-    setDraft(null);
-    setConversation([]);
-    setSuggestions([]);
-    setFailed(null);
+    setQuestion(undefined);
+    setAnswers([]);
+    setCorrection(undefined);
+    setPlan(undefined);
+    setFailed(undefined);
     setError('');
     setSettingsOpen(false);
+    setShowAnswers(false);
+    setWork(false);
   }
 
-  function close() {
+  async function save() {
+    if (!plan || pending || busy || saving.current) return;
+    saving.current = true;
     Keyboard.dismiss();
-    onClose();
+    try { await run(api => api.createCoachGoal(title, plan), onCreated); }
+    finally { saving.current = false; }
   }
 
-  const replies = phase === 'title' ? goalIdeas
-    : phase === 'answer' && !pending && !failed ? [...new Set([...suggestions, skipQuestion])] : [];
-  const canType = phase !== 'connect' && phase !== 'period' && !pending;
-  const placeholder = phase === 'title' ? '例：自分で家計簿アプリを作る'
-    : phase === 'review' ? '計画への変更や希望を書く' : 'AIに回答する';
+  const canType = loadedDraft && !pending && !failed && (phase === 'title' || phase === 'answer' || phase === 'correction');
+  const placeholders = phase === 'title' ? '例：自分で家計簿アプリを作る' : '自分の言葉で回答する';
+  const options = !loadedDraft ? [] : phase === 'title' ? goalIdeas : phase === 'answer' && !pending && !failed ? question?.choices ?? [] : [];
 
   return (
     <Modal visible={visible} transparent animationType={reducedMotion ? 'none' : 'fade'}
       onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modal}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modal}>
         <Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} importantForAccessibility="no" />
         <SafeAreaView edges={['top', 'bottom', 'left', 'right']} pointerEvents="box-none" style={styles.safe}>
           <Animated.View entering={reducedMotion ? undefined : panelEntrance} accessibilityViewIsModal
@@ -263,81 +335,96 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
               <View style={styles.aiMark}><Icon name="star" color={palette.goldInk} size={19} /></View>
               <View style={styles.headerCopy}>
                 <Text accessibilityRole="header" style={typography.strong}>AIと目標をつくる</Text>
-                <Text style={typography.small}>LIFE BANK ／ ローカルAI</Text>
+                <Text style={typography.small}>DO PANK ／ ローカルAI</Text>
               </View>
-              <Press accessibilityLabel="最初から" disabled={!!pending || busy} onPress={reset} style={styles.headerButton}>
+              <Press accessibilityLabel="最初から" disabled={!loadedDraft || !!pending || busy || work} onPress={reset} style={styles.headerButton}>
                 <Icon name="refresh" color={palette.ink} size={18} />
               </Press>
               <Press accessibilityLabel="チャットを閉じる" onPress={close} style={styles.headerButton}>
                 <Icon name="close" color={palette.ink} size={20} />
               </Press>
             </View>
-            <ScrollView ref={scroll} style={styles.transcript} contentContainerStyle={styles.messages}
-              keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-              onContentSizeChange={() => {
+            <Animated.ScrollView ref={ref} style={styles.transcript} contentContainerStyle={styles.messages}
+              keyboardShouldPersistTaps="handled" onScroll={scroll.onScroll} scrollEventThrottle={16}
+              onLayout={({ nativeEvent }) => viewport.set(nativeEvent.layout.height)}
+              onContentSizeChange={(_width, h) => {
+                height.set(h);
                 if (target.current === 'end') {
                   target.current = null;
-                  scroll.current?.scrollToEnd({ animated: !reducedMotion });
+                  ref.current?.scrollToEnd({ animated: !reducedMotion });
                 }
               }}>
               {messages.map(({ role, text }, index) => (
                 <Animated.View key={index} entering={reducedMotion ? undefined : bubbleEntrance}
                   style={[styles.bubble, role === 'user' && styles.userBubble]}>
-                  <Text accessibilityLabel={`${role === 'ai' ? 'AI' : 'あなた'}：${text}`}
-                    style={typography.body}>{text}</Text>
+                  <Text accessibilityLabel={`${role === 'ai' ? 'AI' : 'あなた'}：${text}`} style={typography.body}>{text}</Text>
                 </Animated.View>
               ))}
               {phase === 'period' && <View onLayout={({ nativeEvent }) => scrollToBlock('calendar', nativeEvent.layout.y)}>
                 <GoalPeriodCalendar onApply={selectPeriod} onSkip={() => selectPeriod(emptyPeriod)} />
               </View>}
-              {phase === 'connect' && !pending &&
-                <Text style={typography.small}>AIと話すには、MacのローカルAIに接続します。</Text>}
               {settingsOpen && <View style={styles.connection}
                 onLayout={({ nativeEvent }) => scrollToBlock('settings', nativeEvent.layout.y)}>
-                <Field label="MacのAIサーバーURL" value={url} onChangeText={setUrl}
-                  autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!pending} />
-                <Field label="接続コード" value={token} onChangeText={setToken}
-                  autoCapitalize="none" autoCorrect={false} secureTextEntry editable={!pending} />
+                <CoachConnectionFields disabled={!!pending || work}
+                  onConnect={failed ? () => { void send(failed); } : undefined} />
               </View>}
-              {pending && <View style={[styles.bubble, styles.typing]} accessibilityLiveRegion="polite">
+              {!!pending && <View style={[styles.bubble, styles.typing]} accessibilityLiveRegion="polite">
                 <View style={styles.dots} aria-hidden><TypingDot delay={0} /><TypingDot delay={150} /><TypingDot delay={300} /></View>
-                <Text style={typography.small}>{pending === 'question' ? '質問を考えています' : '計画を考えています'}</Text>
+                <Text style={typography.small}>{pending === 'question' ? '次の質問を考えています'
+                  : pending === 'steps' ? '週間目標の詳細を作成しています' : '計画案を作成しています'}</Text>
               </View>}
-              {error && <Text accessibilityRole="alert" style={[typography.small, styles.error]}
-                onLayout={({ nativeEvent }) => scrollToBlock('error', nativeEvent.layout.y)}>{error}</Text>}
-              {failed && !pending && <Press style={styles.chip} onPress={() => { void send(failed); }}>
-                <Text style={styles.chipText}>{error ? 'もう一度試す' : 'AIに相談する'}</Text>
-              </Press>}
-              {failed && draft && <Press style={styles.chip} onPress={() => {
-                setFailed(null);
-                setError('');
+              {!!pending && <Action label="AIの生成を中止" kind="text" onPress={cancel} />}
+              {!!error && <Text accessibilityRole="alert" style={[typography.small, styles.error]}>{error}</Text>}
+              {!!failed && !pending && <Action label="再試行する" onPress={() => { void send(failed); }} />}
+              {!!failed && plan && <Action label="前の計画案を使う" kind="text" onPress={() => { setFailed(undefined); setError(''); }} />}
+              {!pending && !work && !plan && phase === 'connect' && !failed && <Action label="AIに相談する"
+                onPress={() => { void send({ op: 'question', context: context() }); }} />}
+              {!pending && !work && (phase === 'answer' || phase === 'connect') && <Action label="今の内容で計画を作る" kind="text"
+                onPress={() => { void send({ op: 'roadmap', context: context() }); }} />}
+              {phase === 'answer' && !pending && !failed && <Action label="この質問を飛ばす" kind="text" onPress={() => acceptAnswer('')} />}
+              {!plan && !!answers.length && !pending && phase !== 'correction' && <Action label={showAnswers ? '回答一覧を閉じる' : 'インタビューの回答を修正'}
+                kind="text" onPress={() => setShowAnswers(current => !current)} />}
+              {showAnswers && !pending && phase !== 'correction' && <View style={styles.connection}>
+                {answers.map(item => <View key={item.topic}>
+                  <Text style={typography.small}>{item.question}</Text>
+                  <Action label={item.answer || '未回答'} kind="text" onPress={() => {
+                    setCorrection(item); setValue(item.answer); setPhase('correction'); setFailed(undefined); setError('');
+                    ref.current?.scrollToEnd({ animated: !reducedMotion });
+                  }} />
+                </View>)}
+              </View>}
+              {phase === 'correction' && correction && <>
+                <Text style={typography.strong}>{correction.question}</Text>
+                <Action label="修正を取り消す" kind="text" onPress={() => {
+                  setCorrection(undefined); setValue(''); setPhase(plan ? 'review' : question ? 'answer' : 'connect');
+                }} />
+              </>}
+              {visible && !!plan && phase === 'review' && !showAnswers && <View onLayout={({ nativeEvent }) => {
+                setPlanY(nativeEvent.layout.y);
+                scrollToBlock('plan', nativeEvent.layout.y);
               }}>
-                <Text style={styles.chipText}>前の計画案を使う</Text>
-              </Press>}
-              {draft && !pending && <View key={draftVersion}
-                onLayout={({ nativeEvent }) => scrollToBlock('plan', nativeEvent.layout.y)}>
-                <GoalChatPlan aiDraft={draft} setAiDraft={setDraft} period={goalPeriodLabel(period)} disabled={!!pending || !!failed || busy}
-                  onSave={() => { void save(); }} />
-              </View>}
-            </ScrollView>
+                <GoalChatPlan title={title} plan={plan} onChange={setPlan} onSave={() => { void save(); }} scroll={scroll}
+                  parentOffset={planY} disabled={busy} externalPending={!!pending} onWorking={setWork}
+                  saveFailed={serviceError}
+                  onCorrect={answers.length ? () => { setShowAnswers(true); ref.current?.scrollToEnd({ animated: !reducedMotion }); } : undefined} />
+                </View>}
+              {!!plan && showAnswers && phase !== 'correction' && <Action label="ロードマップに戻る" kind="text" onPress={() => setShowAnswers(false)} />}
+            </Animated.ScrollView>
             {phase !== 'period' && <View style={styles.footer}>
-              {replies.length > 0 && <View style={styles.replies}>{replies.map(reply => (
-                <Press key={reply} style={styles.chip} onPress={() => submit(reply)}>
-                  <Text style={styles.chipText}>{reply}</Text>
-                </Press>
+              {options.length > 0 && <View style={styles.replies}>{options.map(reply => (
+                <Press key={reply} style={styles.chip} onPress={() => submit(reply)}><Text style={styles.chipText}>{reply}</Text></Press>
               ))}</View>}
               <View style={styles.composer}>
                 {canType && <MotionInput testID={`goal-chat-message-${phase}`} accessibilityLabel="チャットのメッセージ"
-                  value={value} onChangeText={setValue}
-                  placeholder={placeholder} placeholderTextColor={palette.muted} autoCorrect={false}
-                  maxLength={phase === 'title' ? 80 : 220} returnKeyType="send" onSubmitEditing={() => submit()}
+                  value={value} onChangeText={setValue} placeholder={placeholders} placeholderTextColor={palette.muted}
+                  autoCorrect={false} maxLength={phase === 'title' ? 80 : 240} returnKeyType="send" onSubmitEditing={() => submit()}
                   style={[typography.body, styles.input]} />}
                 {canType && <Press accessibilityLabel="メッセージを送信" disabled={!value.trim() || busy}
                   style={[styles.send, !value.trim() && styles.sendDisabled]} onPress={() => submit()}>
                   <Icon name="arrow" size={19} color={palette.surface} />
                 </Press>}
                 {phase !== 'title' && <Press accessibilityLabel="AI接続設定" style={styles.headerButton}
-                  disabled={!!pending} onPress={() => {
+                  disabled={!!pending || work} onPress={() => {
                     if (!settingsOpen) target.current = 'settings';
                     setSettingsOpen(current => !current);
                   }}>

@@ -11,7 +11,7 @@ type NewQuest = Omit<Quest, 'id' | 'status' | 'completedAt' | 'targetKm' | 'comp
 };
 const questColumns = `id, goal_id AS goalId, title, detail, skill, minutes, reward, kind, energy,
   completion_type AS completionType, target_km AS targetKm, status, quest_date AS questDate,
-  created_at AS createdAt, completed_at AS completedAt`;
+  created_at AS createdAt, completed_at AS completedAt, coach_mission_id AS coachMissionId`;
 const goalColumns = 'id, title, category, start_date AS startDate, deadline, status, breakdown, created_at AS createdAt';
 
 export function createRepositories(db: QueryConnection) {
@@ -19,11 +19,18 @@ export function createRepositories(db: QueryConnection) {
     membership: membershipRepository(db),
     missionTimer: missionTimerRepository(db),
     async clearAll(): Promise<void> {
-      for (const table of ['mission_activity', 'mission_timer', 'membership_changes', 'membership_months',
+      for (const table of ['coach_draft', 'mission_activity', 'mission_timer', 'membership_changes', 'membership_months',
         'membership', 'quests', 'goals', 'profile', 'transactions', 'purchases', 'health_sim']) {
         await db.runAsync(`DELETE FROM ${table}`);
       }
       await db.runAsync("DELETE FROM sqlite_sequence WHERE name IN ('goals', 'quests', 'transactions', 'purchases')");
+    },
+    coachDraft: {
+      get: () => db.getFirstAsync<{ payload: string }>('SELECT payload FROM coach_draft WHERE id = 1'),
+      put: (payload: string) => db.runAsync(
+        'INSERT INTO coach_draft(id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload', payload,
+      ),
+      remove: () => db.runAsync('DELETE FROM coach_draft'),
     },
     profile: {
       get: () => db.getFirstAsync<Profile>(
@@ -52,25 +59,39 @@ export function createRepositories(db: QueryConnection) {
           'INSERT INTO goals (title, category, start_date, deadline, breakdown, created_at) VALUES (?, ?, ?, ?, ?, ?)',
           title, category, startDate, deadline, breakdown, createdAt,
         ),
+      setCoachBreakdown: (id: number, deadline: string, breakdown: string) =>
+        db.runAsync('UPDATE goals SET deadline = ?, breakdown = ? WHERE id = ?', deadline, breakdown, id),
       setStatus: (id: number, status: GoalStatus) =>
         db.runAsync('UPDATE goals SET status = ? WHERE id = ?', status, id),
       remove: (id: number) => db.runAsync('DELETE FROM goals WHERE id = ?', id),
     },
     quests: {
       listForDate: (date: string) => db.getAllAsync<Quest>(
-        `SELECT ${questColumns} FROM quests WHERE quest_date = ? ORDER BY id`,
-        date,
+        `SELECT ${questColumns} FROM quests WHERE (
+          quest_date = ? OR (coach_mission_id IS NOT NULL AND quest_date < ? AND status IN ('todo', 'active'))
+        ) AND (coach_mission_id IS NULL OR EXISTS (SELECT 1 FROM goals WHERE goals.id = quests.goal_id AND goals.status = 'active'))
+        ORDER BY id`, date, date,
       ),
+      listCoachForGoal: (id: number) => db.getAllAsync<Quest>(
+        `SELECT ${questColumns} FROM quests WHERE goal_id = ? AND coach_mission_id IS NOT NULL ORDER BY id`, id,
+      ),
+      updateCoach: (id: number, quest: NewQuest) => db.runAsync(
+        `UPDATE quests SET title = ?, detail = ?, skill = ?, minutes = ?, reward = ?, kind = ?, energy = ?,
+          completion_type = ?, quest_date = ? WHERE id = ? AND status = 'todo' AND coach_mission_id IS NOT NULL`,
+        quest.title, quest.detail, quest.skill, quest.minutes, quest.reward, quest.kind, quest.energy,
+        quest.completionType ?? 'instant', quest.questDate, id,
+      ),
+      removeCoach: (id: number) => db.runAsync("DELETE FROM quests WHERE id = ? AND status = 'todo' AND coach_mission_id IS NOT NULL", id),
       find: (id: number) => db.getFirstAsync<Quest>(`SELECT ${questColumns} FROM quests WHERE id = ?`, id),
       findTwoMinute: (title: string) => db.getFirstAsync<Quest>(
         `SELECT ${questColumns} FROM quests WHERE kind = 'start2' AND title = ? ORDER BY id LIMIT 1`, title,
       ),
-      create: ({ goalId, title, detail, skill, minutes, reward, kind, energy, targetKm = null, completionType, questDate, createdAt }: NewQuest) =>
+      create: ({ goalId, title, detail, skill, minutes, reward, kind, energy, targetKm = null, completionType, questDate, createdAt, coachMissionId = null }: NewQuest) =>
         db.runAsync(
-          `INSERT INTO quests (goal_id, title, detail, skill, minutes, reward, kind, energy, completion_type, target_km, quest_date, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO quests (goal_id, title, detail, skill, minutes, reward, kind, energy, completion_type, target_km, quest_date, created_at, coach_mission_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           goalId, title, detail, skill, minutes, reward, kind, energy,
-          completionType ?? deriveCompletionType(kind, title, detail), targetKm, questDate, createdAt,
+          completionType ?? deriveCompletionType(kind, title, detail), targetKm, questDate, createdAt, coachMissionId,
         ),
       setStatus: (id: number, status: QuestStatus, completedAt: number | null = null) =>
         db.runAsync('UPDATE quests SET status = ?, completed_at = ? WHERE id = ?', status, completedAt, id),
@@ -93,6 +114,7 @@ export function createRepositories(db: QueryConnection) {
       },
     },
     transactions: {
+      hasRef: async (refKey: string) => !!await db.getFirstAsync<{ id: number }>('SELECT id FROM transactions WHERE ref_key = ?', refKey),
       async append({ refKey, type, amount, label, category = '', createdAt }: NewTransaction): Promise<boolean> {
         const result = await db.runAsync(
           `INSERT INTO transactions (ref_key, type, amount, label, category, created_at)

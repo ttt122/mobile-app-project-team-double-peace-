@@ -4,6 +4,8 @@ const { createServer } = require('node:http');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { networkInterfaces } = require('node:os');
 const slots = require('../src/constants/ai-quest-slots.json');
+const { coachPrompt } = require('./coach-prompts.cjs');
+const { coachQuestionLimit, readCoachRequest, validateCoachResponse } = require('../src/services/coach.ts');
 
 const port = Number(process.env.LOCAL_AI_PORT || 8787);
 const host = process.env.LOCAL_AI_HOST || '0.0.0.0';
@@ -11,6 +13,9 @@ const model = process.env.LOCAL_AI_MODEL || 'qwen3.5:9b';
 const token = process.env.LOCAL_AI_TOKEN || randomBytes(12).toString('hex');
 const ollama = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 const maxBody = 32_000;
+const requestedTimeout = Number(process.env.LOCAL_AI_COACH_TIMEOUT_MS);
+const coachTimeout = Number.isSafeInteger(requestedTimeout) && requestedTimeout > 0
+  ? Math.min(requestedTimeout, 110_000) : 110_000;
 
 function send(response, status, value) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -143,8 +148,44 @@ async function generate(input, question) {
   }
 }
 
+async function generateCoach(input, signal) {
+  if (input.op === 'question' && input.context.answers.length >= coachQuestionLimit) return { ready: true };
+  const { format, tokens, prompt } = coachPrompt(input);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(coachTimeout)]);
+  let feedback = '';
+  let structured = true;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response;
+    try {
+      response = await fetch(`${ollama}/api/generate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: deadline,
+        body: JSON.stringify({ model, prompt: prompt + (structured ? '' : '\nJSON Schema: ' + JSON.stringify(format)) + feedback,
+          format: structured ? format : undefined,
+          system: '指定のJSONだけを返す日本語の目標コーチです。架空の教材や個人の事実は作りません。',
+          stream: false, think: false, options: { temperature: attempt === 0 ? 0.25 : 0, num_ctx: 8192, num_predict: tokens } }),
+      });
+    } catch (error) {
+      if (deadline.aborted) throw deadline.reason;
+      throw new Error('Ollamaに接続できません。MacでOllamaを起動してください。', { cause: error });
+    }
+    const result = await response.json();
+    if (response.status === 501 && structured) {
+      structured = false;
+      attempt -= 1;
+      continue;
+    }
+    if (!response.ok) throw new Error('Ollamaが生成できませんでした。Macで設定したモデルを確認してください。');
+    try {
+      return validateCoachResponse(input, parseModelJson(result.response || ''));
+    } catch (error) {
+      if (attempt === 1) throw new Error('計画を確認できませんでした。再試行してください。');
+      feedback = '\n前の返答の問題を修正: ' + (error.name === 'SyntaxError' ? 'JSON形式が不正' : error.message);
+    }
+  }
+}
+
 const server = createServer(async (request, response) => {
-  if (request.method !== 'POST' || !['/plan', '/goal-question'].includes(request.url)) {
+  if (request.method !== 'POST' || !['/plan', '/goal-question', '/coach'].includes(request.url)) {
     send(response, 404, { error: 'Not found' });
     return;
   }
@@ -152,11 +193,20 @@ const server = createServer(async (request, response) => {
     send(response, 401, { error: '接続コードが違います。Macのサーバー画面を確認してください。' });
     return;
   }
+  const controller = new AbortController();
+  response.on('close', () => controller.abort());
   try {
-    const input = readInput(await bodyJson(request));
+    const body = await bodyJson(request);
+    if (request.url === '/coach') {
+      const result = await generateCoach(readCoachRequest(body), controller.signal);
+      if (!controller.signal.aborted) send(response, 200, result);
+      return;
+    }
+    const input = readInput(body);
     send(response, 200, await generate(input, request.url === '/goal-question'));
   } catch (error) {
-    console.error('Local AI:', error);
+    if (response.destroyed) return;
+    console.error('Local AI:', error.name);
     send(response, error.name === 'TimeoutError' ? 504 : 422,
       { error: error.name === 'TimeoutError' ? 'AIの応答が時間内に返りませんでした。' : error.message || 'AIの生成に失敗しました。' });
   }
@@ -165,10 +215,11 @@ const server = createServer(async (request, response) => {
 server.listen(port, host, () => {
   console.log(`LIFE BANK local AI / model: ${model}`);
   console.log(`Connection code: ${token}`);
-  console.log(`Simulator URL: http://127.0.0.1:${port}`);
+  const listeningPort = server.address().port;
+  console.log(`Simulator URL: http://127.0.0.1:${listeningPort}`);
   for (const addresses of Object.values(networkInterfaces())) {
     for (const address of addresses || []) {
-      if (address.family === 'IPv4' && !address.internal) console.log(`Phone URL: http://${address.address}:${port}`);
+      if (address.family === 'IPv4' && !address.internal) console.log(`Phone URL: http://${address.address}:${listeningPort}`);
     }
   }
   console.log('Keep this Mac and Ollama running. Use a trusted local network.');

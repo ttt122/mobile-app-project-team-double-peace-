@@ -58,6 +58,7 @@ export interface Quest {
   completionType: 'instant' | 'duration' | 'distance';
   energy: QuestEnergy;
   targetKm: number | null;
+  coachMissionId?: string | null;
   status: QuestStatus;
   questDate: string;
   createdAt: number;

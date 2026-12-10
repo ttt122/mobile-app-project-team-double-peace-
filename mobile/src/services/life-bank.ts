@@ -6,6 +6,8 @@ import { storeItems, type StoreItem } from '../constants/store-items.ts';
 import type { EnergyMode, Goal, GoalStatus, HealthSim, Profile, Purchase, Quest } from '../data/models';
 import { createRepositories } from '../data/repositories.ts';
 import { getBankSummary } from './bank.ts';
+import { createCoachGoal, getCoachGoal, saveCoachGoal } from './coach-goal.ts';
+import { readCoachDraft, readSavedCoachPlan, type CoachDraft, type CoachPlan } from './coach.ts';
 import { dateIndex, isDateKey, localDate, type GoalPeriod } from './date.ts';
 import { reachedHealthQuests } from './health.ts';
 import { buildAiBreakdown, buildBreakdown, isIndependentAiGoal, nextAction, pickGoalQuests, resolveCategory } from './plans.ts';
@@ -143,7 +145,7 @@ async function generateToday(
   }
 
   for (const goal of goals) {
-    if (goal.status !== 'active') continue;
+    if (goal.status !== 'active' || readSavedCoachPlan(goal.breakdown)) continue;
     const count = counts.get(goal.id) ?? 0;
     if (count && !force) continue;
     await addBatch(repo, goal, dailyMinutes, date, now.getTime(), goal.id + count, mode);
@@ -329,6 +331,19 @@ export function createLifeBankService(
 
     getTransactionHistory: () => transact((repo) => repo.transactions.listRecent()),
 
+    getCoachDraft: () => transact(async repo => {
+      const row = await repo.coachDraft.get();
+      return row ? readCoachDraft(JSON.parse(row.payload)) : null;
+    }),
+    saveCoachDraft: (draft: CoachDraft | null) => transact(async repo => {
+      if (draft) await repo.coachDraft.put(JSON.stringify(readCoachDraft(draft)));
+      else await repo.coachDraft.remove();
+    }),
+    getCoachGoal: (id: number) => transact(repo => getCoachGoal(repo, id)),
+    createCoachGoal: (title: string, plan: CoachPlan) => transact((repo, now) => createCoachGoal(repo, title, plan, now.getTime())),
+    saveCoachGoal: (id: number, expectedRevision: number, plan: CoachPlan) =>
+      transact((repo, now) => saveCoachGoal(repo, id, expectedRevision, plan, now.getTime())),
+
     getGoalSkills: (goalId: number) => transact((repo) => getGoalSkills(repo, goalId)),
 
     getFirstStep: (preferredGoalId?: number) => transact(async (repo, now): Promise<FirstStep> => {
@@ -348,7 +363,7 @@ export function createLifeBankService(
         if (!isOpenQuest(quest) || !Number.isSafeInteger(quest.minutes) || quest.minutes < 1
           || !Number.isSafeInteger(quest.reward) || quest.reward <= 0) continue;
         if (quest.completionType === 'distance' && (quest.targetKm === null || quest.kind !== 'health')) continue;
-        if (quest.questDate !== date && quest.id !== activeTimer?.id) continue;
+        if (quest.questDate !== date && quest.id !== activeTimer?.id && !quest.coachMissionId) continue;
         if (quest.goalId !== null) {
           const goal = goalById.get(quest.goalId);
           if (goal?.status !== 'active') continue;

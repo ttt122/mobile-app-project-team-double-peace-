@@ -210,9 +210,9 @@ test('T-43: v3 migration recognizes backed rewards and preserves balance without
   const db = openDatabase();
   t.after(() => db.close());
   await db.execAsync(`
-    CREATE TABLE quests (id INTEGER PRIMARY KEY, status TEXT, reward INTEGER, completed_at INTEGER);
+    CREATE TABLE quests (id INTEGER PRIMARY KEY, goal_id INTEGER, status TEXT, reward INTEGER, completed_at INTEGER);
     CREATE TABLE transactions (id INTEGER PRIMARY KEY, ref_key TEXT, type TEXT, amount INTEGER, created_at INTEGER);
-    INSERT INTO quests VALUES (2, 'done', 500, 5000), (3, 'done', 700, 6000);
+    INSERT INTO quests(id, status, reward, completed_at) VALUES (2, 'done', 500, 5000), (3, 'done', 700, 6000);
     INSERT INTO transactions VALUES (1, 'quest:2:complete', 'deposit', 500, 5000),
       (2, 'quest:3:complete', 'deposit', 1, 6000), (3, 'manual:1', 'deposit', 300, 5000);
     PRAGMA user_version = 3;

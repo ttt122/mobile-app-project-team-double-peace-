@@ -110,7 +110,7 @@ test('v1 database migrates completion types without deleting existing account ro
   const db = openDatabase();
   t.after(() => db.close());
   await db.execAsync(`
-    CREATE TABLE quests (id INTEGER PRIMARY KEY, title TEXT, detail TEXT, kind TEXT, status TEXT, reward INTEGER, completed_at INTEGER);
+    CREATE TABLE quests (id INTEGER PRIMARY KEY, goal_id INTEGER, title TEXT, detail TEXT, kind TEXT, status TEXT, reward INTEGER, completed_at INTEGER);
     CREATE TABLE goals (id INTEGER PRIMARY KEY);
     CREATE TABLE profile (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE transactions (id INTEGER PRIMARY KEY, amount INTEGER, ref_key TEXT, type TEXT, created_at INTEGER);
@@ -126,5 +126,5 @@ test('v1 database migrates completion types without deleting existing account ro
     ['duration', 'instant', 'distance']);
   assert.equal((await db.getFirstAsync('SELECT name FROM profile')).name, 'legacy');
   assert.equal((await db.getFirstAsync('SELECT amount FROM transactions')).amount, 80);
-  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 5);
+  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 7);
 });

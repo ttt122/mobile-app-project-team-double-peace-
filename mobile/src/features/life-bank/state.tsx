@@ -3,6 +3,7 @@ import { Alert, AppState } from 'react-native';
 
 import { overlay } from '@/theme/tokens';
 import { LifeBankInputError, type LifeBankService, type LifeBankState } from '@/services/life-bank';
+import { CoachValidationError } from '@/services/coach';
 import { getAuthState, restoreAuthState, subscribeAuthState } from '@/services/auth';
 import { guestScope, scopeKey, userScope, type DataScope } from '@/data/scope';
 import { openLifeBank } from './service';
@@ -127,7 +128,7 @@ export function LifeBankProvider({ children }: PropsWithChildren) {
       setStatus('ready');
     } catch (cause) {
       if (current !== generation.current) return;
-      if (cause instanceof LifeBankInputError) {
+      if (cause instanceof LifeBankInputError || cause instanceof CoachValidationError) {
         Alert.alert('入力を確認してください', cause.message);
       } else {
         console.warn('LIFE BANK action failed', cause);

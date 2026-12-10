@@ -1,0 +1,10 @@
+[
+  {"id":"mdn-web","title":"Web 開発の学習","source":"MDN","language":"日本語","url":"https://developer.mozilla.org/ja/docs/Learn_web_development","verifiedOn":"2026-12-10","topics":"HTML CSS JavaScript フロントエンド ウェブ基礎"},
+  {"id":"mdn-http","title":"HTTP の概要","source":"MDN","language":"日本語","url":"https://developer.mozilla.org/ja/docs/Web/HTTP/Guides/Overview","verifiedOn":"2026-12-10","topics":"HTTP リクエスト レスポンス API バックエンド"},
+  {"id":"python","title":"Python チュートリアル","source":"Python 公式ドキュメント","language":"日本語","url":"https://docs.python.org/ja/3/tutorial/","verifiedOn":"2026-12-10","topics":"Python 公式チュートリアル プログラミング経験者向け"},
+  {"id":"python-http","title":"http.server モジュール","source":"Python 公式ドキュメント","language":"日本語","url":"https://docs.python.org/ja/3/library/http.server.html","verifiedOn":"2026-12-10","topics":"ローカルでのHTTPサーバー・リクエスト処理の実験"},
+  {"id":"python-sqlite","title":"sqlite3 モジュール","source":"Python 公式ドキュメント","language":"日本語","url":"https://docs.python.org/ja/3/library/sqlite3.html","verifiedOn":"2026-12-10","topics":"PythonでのSQLite接続・SQL練習"},
+  {"id":"git","title":"Pro Git","source":"Git 公式サイト","language":"日本語","url":"https://git-scm.com/book/ja/v2","verifiedOn":"2026-12-10","topics":"Git 履歴 ブランチ バージョン管理"},
+  {"id":"english","title":"LearnEnglish Skills","source":"British Council","language":"英語","url":"https://learnenglish.britishcouncil.org/free-resources","verifiedOn":"2026-12-10","topics":"英語のリスニング、リーディング、ライティング、スピーキング。無料練習"},
+  {"id":"math","title":"Math","source":"Khan Academy","language":"英語","url":"https://www.khanacademy.org/math","verifiedOn":"2026-12-10","topics":"数学 算数の練習と短い解説"}
+]

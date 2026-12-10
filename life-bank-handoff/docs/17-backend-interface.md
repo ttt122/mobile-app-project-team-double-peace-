@@ -21,7 +21,7 @@ getLifeBankDatabase(scope?: DataScope): Promise<SQLiteDatabase>
 migrateDatabase(db: SQLiteDatabase): Promise<void>
 ```
 
-- `getLifeBankDatabase()` の省略時は既存の `life-bank.db`（ゲスト）を開く。認証利用者は UUID ごとの `life-bank-user-{uuid}.db` を開く。接続はファイル名ごとにキャッシュし、失敗時は再試行可能。独自 DB は先に `migrateDatabase` を呼ぶ。マイグレーションは WAL を設定し、`user_version=0` に6表の v2 を作成し、v1 は `quests.completion_type` を追加して既存行を分類する。v2 はそのまま、その他の版は reject。
+- `getLifeBankDatabase()` の省略時は既存の `life-bank.db`（ゲスト）を開く。認証利用者は UUID ごとの `life-bank-user-{uuid}.db` を開く。接続はファイル名ごとにキャッシュし、失敗時は再試行可能。独自 DB は先に `migrateDatabase` を呼ぶ。マイグレーションは WAL を設定し、v0〜v6のDBを現在のv7に移行する。v1からはミッションの完了方式を分類し、v2以降の各版から必要な項目のみ追加する。未対応の版はエラーになる。
 - `clock` の既定値は `() => new Date()`。`elapsedClock` は本番で単調増加 `performance.now()`、時計を注入したテストではその時計の epoch ミリ秒が既定。日時フィールドは Unix epoch ミリ秒、日付文字列は端末ローカル時刻の `YYYY-MM-DD`。操作はインスタンス内で直列化し、DB 排他トランザクション失敗時はロールバック。
 - 入力エラーは `LifeBankInputError extends Error`。`FocusTimerError`、`MissionCompletionError`、`StoreUnavailableError` の `code` は下記参照。`LifeBankScopeError.code='scope-inactive'` は旧アカウントのサービス無効化。コード型エラーの `message` はコードと同じで、画面文言はフロントエンドで決める。`null` や `false` は該当メソッドの通常結果。
 
@@ -547,3 +547,41 @@ Mac側のOllamaがJSON形式を崩した場合は、同じ入力で温度0の再
 - `claimMembershipChange(id: number): Promise<boolean>` は通知を一度だけ取得する。同一IDの再取得は `false`。まとめて月次評価した場合は最新の通知を表示し、古い通知は履歴に残す。
 - `getFocusTimer(): Promise<FocusTimerSnapshot | null>` はアクティブなミッション本体を `mission: Quest` として返す。永続化用の `mission_timer` は利用者のDBにつき1行。プロセス内では従来の単調時計を使用し、読取時は約5秒間隔で経過を記録する。`checkpointFocusTimer(): Promise<void>` はバックグラウンド移行に使用する即時保存。プロセス終了からの復帰では有効な保存地点の時間を一時停止で復元し、完了済みの計測は達成待ちで復元する。プロセス不在時間は加算しない。既存の2分派生経路は120秒だけを記録する。
 - SQLite失敗は reject。明示的なリセットは選択中の利用者のランク・履歴・計測のみを従来の6表とともに初期化する。認証・他領域・クラウド同期設定はそのまま。
+
+## 18. AI目標コーチ（SQLite v7）
+
+```ts
+// mobile/src/services/life-bank.ts
+getCoachDraft(): Promise<CoachDraft | null>;
+saveCoachDraft(draft: CoachDraft | null): Promise<void>;
+getCoachGoal(id: number): Promise<{
+  plan: CoachPlan;
+  quests: Quest[];
+  timerQuestId: number | null;
+} | null>;
+createCoachGoal(title: string, plan: CoachPlan): Promise<number>;
+saveCoachGoal(id: number, expectedRevision: number, plan: CoachPlan): Promise<CoachPlan>;
+
+// mobile/src/services/coach.ts
+type CoachDraft = {
+  context: CoachContext;
+  periodChosen: boolean;
+  messages: { role: 'ai' | 'user'; text: string }[];
+  question?: CoachQuestion;
+  plan?: CoachPlan;
+};
+type CoachContext = {
+  title: string; start: string; deadline: string; dailyMinutes: number;
+  answers: { topic: CoachTopic; question: string; answer: string }[];
+  abilityNote?: string;
+};
+```
+
+- `CoachPlan` は形式バージョン `1`、保存時のリビジョン、開始日・期限・1日の分数、回答・プロフィールメモ、要約・仮定・達成条件・振り返り、週間／月間／短期／中期／長期の到達点を持つ。各到達点は期日と任意区分、0〜5ステップを持つ。保存には週間ステップが1件以上必要。各ステップは1〜8ミッションを持つ。
+- 予定ミッションの詳細は `goals.breakdown.coach` に保存し、状態と報酬は `Quest` が持つ。`Quest.coachMissionId` は `string | null`（旧呼び出し元は省略可）で目標内の固定ID。詳細の目安時間は2〜180分かつ日次枠以内。集中のスロットは30分タイマー固定。報酬、種別、強度は `ai-quest-slots.json` から算出する。
+- `getCoachDraft` はアカウントDB内に1件。`saveCoachDraft(null)` で破棄。初回承認では目標・予定ミッション保存と下書き削除を一つのトランザクションで実行する。フルリセットで下書きも削除する。
+- `saveCoachGoal` は更新対象を安定IDで比較する。別のリビジョンが先に保存された場合や開始済み・達成済み・スキップ済み・タイマー計測中の変更は `CoachValidationError`。未着手行の修正は既存のSQLite IDを使う。未完了の期限超過ミッションは目標が進行中の間、当日の一覧から開ける。
+- `POST /coach` は従来と同じ `X-Life-Bank-Token` を使用する。本文は `CoachRequest`、成功時は `CoachResult`。操作は `question`（質問または `{ready:true}`）、`roadmap`（5段階）、`steps`（ステップとミッション）、`milestone`／`step`（指定カードの文面）、`mission`（指定ミッション）。不正入力・検証失敗・Ollamaの失敗は422、接続コード違いは401、待機時間超過は504。応答を受ける側でも同じバリデーターを通す。
+- v6で `quests.coach_mission_id` と目標内の部分ユニークインデックスを追加。v7で `coach_draft` を追加。v0〜v6からマイグレーション可能。旧版のバイナリに戻す場合は、新版を起動する前に作成したDBのバックアップを使う。旧コードによるスキーマのダウングレードは提供していない。
+
+操作手順と設定箇所は [AI目標コーチ実装・検証ガイド](22-ai-goal-coach.md) を参照。

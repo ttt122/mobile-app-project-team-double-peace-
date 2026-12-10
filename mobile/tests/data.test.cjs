@@ -29,7 +29,7 @@ test('migration creates the application tables and can run again without losing 
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
   );
   assert.deepEqual(tables.map(({ name }) => name), [
-    'goals', 'health_sim', 'membership', 'membership_changes', 'membership_months',
+    'coach_draft', 'goals', 'health_sim', 'membership', 'membership_changes', 'membership_months',
     'mission_activity', 'mission_timer', 'profile', 'purchases', 'quests', 'transactions',
   ]);
   assert.equal(await repositories.profile.get(), null);
@@ -48,7 +48,7 @@ test('migration creates the application tables and can run again without losing 
   assert.equal(profile.dailyMinutes, 60);
   assert.ok(profile.createdAt > 0);
   await assert.rejects(db.runAsync('INSERT INTO profile (id) VALUES (2)'), /CHECK constraint/);
-  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 5 });
+  assert.deepEqual(await db.getFirstAsync('PRAGMA user_version'), { user_version: 7 });
 });
 
 test('migration preserves v2 goals and deadlines when adding the optional start date', async (t) => {
@@ -57,7 +57,7 @@ test('migration preserves v2 goals and deadlines when adding the optional start 
   await db.execAsync(`
     CREATE TABLE goals (id INTEGER PRIMARY KEY, title TEXT, category TEXT, deadline TEXT,
       status TEXT, breakdown TEXT, created_at INTEGER);
-    CREATE TABLE quests (id INTEGER PRIMARY KEY, status TEXT, reward INTEGER, completed_at INTEGER);
+    CREATE TABLE quests (id INTEGER PRIMARY KEY, goal_id INTEGER, status TEXT, reward INTEGER, completed_at INTEGER);
     CREATE TABLE transactions (id INTEGER PRIMARY KEY, amount INTEGER, ref_key TEXT, type TEXT, created_at INTEGER);
     INSERT INTO goals VALUES (42, '以前の目標', 'その他', '2026-12-31', 'active', '{}', 0);
     PRAGMA user_version = 2;

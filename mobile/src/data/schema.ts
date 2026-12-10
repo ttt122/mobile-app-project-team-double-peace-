@@ -3,7 +3,7 @@ import { deriveCompletionType } from './completion.ts';
 import type { QuestKind } from './models';
 import { maxMissionActivityMs, membershipRules } from '../constants/membership.ts';
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 7;
 const timestampDefault = "(CAST(unixepoch('subsec') * 1000 AS INTEGER))";
 
 const schemaV3 = `
@@ -123,7 +123,7 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   await db.withExclusiveTransactionAsync(async (transaction) => {
     const version = await transaction.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
     if (version?.user_version === SCHEMA_VERSION) return;
-    if (!version || ![0, 1, 2, 3, 4].includes(version.user_version)) {
+    if (!version || ![0, 1, 2, 3, 4, 5, 6].includes(version.user_version)) {
       throw new Error(`Unsupported LIFE BANK database version: ${version?.user_version}`);
     }
     if (version.user_version === 0) {
@@ -160,6 +160,17 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
           AND t.amount = q.reward AND t.created_at = q.completed_at
       `);
     }
+    await transaction.execAsync(`
+      CREATE TABLE IF NOT EXISTS coach_draft (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        payload TEXT NOT NULL
+      );
+    `);
+    if (version.user_version < 6) await transaction.execAsync(`
+      ALTER TABLE quests ADD COLUMN coach_mission_id TEXT;
+      CREATE UNIQUE INDEX idx_quests_coach_mission ON quests(goal_id, coach_mission_id)
+        WHERE coach_mission_id IS NOT NULL;
+    `);
     await transaction.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   });
 }

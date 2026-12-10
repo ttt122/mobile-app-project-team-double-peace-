@@ -253,6 +253,7 @@ type HealthSim = { id: 1; steps: number; runKm: number; sleepHours: number; simD
 // 型は mobile/src/services/bank.ts
 type BankSummary = LedgerTotals & {
   income: { today: number; week: number; month: number; year: number };
+  incomeSeries: Record<'day' | 'week' | 'month' | 'year', { label: string; amount: number }[]>;
   bestDayIncome: number;
   depositCount: number;
   assetSeries: { date: string; balance: number }[];
@@ -266,6 +267,7 @@ getTransactionHistory(): Promise<WalletTransaction[]>
 
 - `balance` は全台帳の `SUM(amount)`、`totalEarned` は正の金額の合計、`totalSpent` は負の金額の絶対値合計。`depositCount` は正の取引の件数。`bestDayIncome` は全日付から正の金額の日別合計の最大値。台帳が空ならすべて0。
 - `income` は正の取引のみ。ローカル時刻の暦日・日曜開始の暦週・暦月・暦年で集計する。週は日曜0時を含み、次の日曜0時を含まない。月・年も同じ半開区間。日曜開始は引き継ぎ資料の区切りを採用しており、Web デモの全ソースによる再照合は未実施。
+- `incomeSeries` は入金グラフ用。端末のローカル時刻で、今日は時間別、今週（日曜始まり）と今月は日別、今年は月別。現在の区間まで順に返し、入金のない区間は0。取引履歴の取得上限・検索条件は集計に影響しない。出金と現在より後の記録は含めない。サンプル表示はメモリー内の台帳を `getSampleIncomeSeries(transactions: WalletTransaction[], now: Date): IncomeSeries` へ渡して同じ区切りで表示する。
 - `assetSeries` は今日を含む14件を日付昇順で返す。初日の前までの取引を繰り越し、各日の終了時点までの入出金を含める。取引のない日も前日の値を持つ。時刻を変更して翌日以降の取引が存在する場合も、全台帳の残高には含み、今日までの系列には含めない。
 - `earningsByCategory` は分野別の正の台帳取引合計。獲得額の降順、同額は SQLite の `category` 昇順。分野を持たない取引は `category: ''` のまま返す。`earningsByGoal` は現存する全目標を ID 順で返し、獲得額は全日付の done クエストの報酬合計。目標削除後も台帳と分野別集計は保持される。
 - `getTransactionHistory()` は `createdAt` の降順、同時刻は ID の降順、最大200件。上限は口座集計に影響しない。

@@ -94,7 +94,39 @@ test('T-17: history caps at 200 in timestamp and ID order, with older rows still
   const history = await api.getTransactionHistory();
   assert.equal(history.length, 200);
   assert.deepEqual(history.map(({ id }) => id), Array.from({ length: 200 }, (_, i) => 202 - i));
-  assert.equal((await api.getBankSummary()).balance, 3010);
+  const summary = await api.getBankSummary();
+  assert.equal(summary.balance, 3010);
+  assert.equal(summary.incomeSeries.day.at(-1).amount, 2010);
+});
+
+test('T-17: income chart groups deposits in local hours, days and months without counting future rows or withdrawals', async (t) => {
+  const { api, repo, setDate } = await setup(t);
+  setDate(new Date(2026, 0, 2, 13, 30));
+  const entries = [
+    [300, new Date(2025, 11, 31, 23, 59)],
+    [150, new Date(2026, 0, 1, 12)],
+    [250, new Date(2026, 0, 2, 0)],
+    [350, new Date(2026, 0, 2, 13, 30)],
+    [-900, new Date(2026, 0, 2, 13)],
+    [999, new Date(2026, 0, 2, 13, 31)],
+    [800, new Date(2026, 0, 3, 0)],
+  ];
+  for (const [index, [amount, date]] of entries.entries()) {
+    await ledgerRow(repo, index + 1, amount, date.getTime());
+  }
+  const { incomeSeries } = await api.getBankSummary();
+  assert.deepEqual(incomeSeries.day[0], { label: '0時', amount: 250 });
+  assert.deepEqual(incomeSeries.day[1], { label: '1時', amount: 0 });
+  assert.deepEqual(incomeSeries.day.at(-1), { label: '13時', amount: 350 });
+  assert.deepEqual(incomeSeries.week.slice(-3), [
+    { label: '12/31', amount: 300 }, { label: '1/1', amount: 150 }, { label: '1/2', amount: 600 },
+  ]);
+  assert.deepEqual(incomeSeries.month, [{ label: '1/1', amount: 150 }, { label: '1/2', amount: 600 }]);
+  assert.deepEqual(incomeSeries.year, [{ label: '1月', amount: 750 }]);
+
+  setDate(new Date(2026, 2, 1, 12));
+  const later = (await api.getBankSummary()).incomeSeries;
+  assert.deepEqual(later.year, [{ label: '1月', amount: 2549 }, { label: '2月', amount: 0 }, { label: '3月', amount: 0 }]);
 });
 
 test('T-17: a local day bordering a DST change keeps its midnight boundaries', async (t) => {

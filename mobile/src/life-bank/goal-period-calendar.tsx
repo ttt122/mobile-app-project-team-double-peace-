@@ -1,11 +1,10 @@
 // Inspired by Lucian UX/UI Prompt #030 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#030
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Platform, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, FadeInLeft, FadeInRight } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 import { localDate, type GoalPeriod } from '@/services/date';
-import { colors } from '@/theme/tokens';
 
 import { Press } from './interactions';
 import { useLifeBank } from './session';
@@ -21,6 +20,8 @@ const enterPrevious = FadeInLeft.duration(450).easing(ease)
   .withInitialValues({ opacity: 0.35, transform: [{ translateX: -32 }] });
 const arrows: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
 const web = Platform.OS === 'web';
+const yearsPerPage = 12;
+const lastYear = 9999; // Goal periods use four-digit YYYY-MM-DD dates.
 
 function dateOf(key: string) {
   return new Date(`${key}T12:00:00`);
@@ -35,9 +36,11 @@ export function GoalPeriodCalendar({ onApply, onSkip }: {
   onSkip: () => void;
 }) {
   const { reducedMotion } = useLifeBank();
-  const dark = useColorScheme() === 'dark';
   const [today] = useState(() => localDate());
   const [month, setMonth] = useState(() => monthOf(dateOf(today)));
+  const firstYear = Number(today.slice(0, 4));
+  const [choosingYear, setChoosingYear] = useState(false);
+  const [firstYearOnPage, setFirstYearOnPage] = useState(firstYear);
   const [direction, setDirection] = useState(0);
   const [period, setPeriod] = useState<GoalPeriod>({ startDate: '', deadline: '' });
   const [preview, setPreview] = useState('');
@@ -46,16 +49,15 @@ export function GoalPeriodCalendar({ onApply, onSkip }: {
   const dayRefs = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   const { startDate, deadline } = period;
   const monthKey = localDate(month);
-  const previousEnabled = monthKey.slice(0, 7) > today.slice(0, 7);
+  const displayedYear = month.getFullYear();
+  const previousEnabled = choosingYear ? firstYearOnPage > firstYear : monthKey.slice(0, 7) > today.slice(0, 7);
+  const nextEnabled = choosingYear ? firstYearOnPage + yearsPerPage <= lastYear : monthKey.slice(0, 7) < '9999-12';
   const end = deadline || (startDate ? preview : '');
   const low = end && end < startDate ? end : startDate;
   const high = end && end < startDate ? startDate : end;
   const totalDays = deadline ? (Date.parse(deadline) - Date.parse(startDate)) / 86_400_000 + 1 : 0;
-  const ink = dark ? colors.dark.text : palette.ink;
-  const accent = dark ? colors.dark.gold : palette.goldInk;
-  const onAccent = dark ? colors.dark.bg : palette.surface;
-  const surface = dark ? colors.dark.bg : palette.background;
-  const band = dark ? colors.dark['olive-3'] : palette.goldSoft;
+  const { ink, goldInk: accent, surface, goldSoft: band } = palette;
+  const onAccent = surface;
 
   useEffect(() => {
     if (focusRequest.current === focusDay) {
@@ -71,14 +73,34 @@ export function GoalPeriodCalendar({ onApply, onSkip }: {
     else setPeriod(day < startDate ? { startDate: day, deadline: startDate } : { startDate, deadline: day });
   }
 
-  function browse(offset: number) {
-    const next = monthOf(month, offset);
-    if (localDate(next).slice(0, 7) < today.slice(0, 7)) return;
-    setDirection(offset);
+  function showMonth(next: Date) {
+    setDirection(Math.sign(next.getTime() - month.getTime()));
     setMonth(next);
     setPreview('');
     const first = localDate(next);
     setFocusDay(first < today ? today : first);
+  }
+
+  function browse(offset: number) {
+    if (choosingYear) {
+      setFirstYearOnPage(current => current + offset * yearsPerPage);
+    } else {
+      showMonth(monthOf(month, offset));
+    }
+  }
+
+  function toggleYearPicker() {
+    if (!choosingYear) {
+      setFirstYearOnPage(firstYear + Math.floor((displayedYear - firstYear) / yearsPerPage) * yearsPerPage);
+      setPreview('');
+    }
+    setChoosingYear(!choosingYear);
+  }
+
+  function chooseYear(year: number) {
+    const firstMonth = year === firstYear ? dateOf(today).getMonth() : 0;
+    showMonth(new Date(year, Math.max(month.getMonth(), firstMonth), 1, 12));
+    setChoosingYear(false);
   }
 
   function moveFocus(key: string, day: string, preventDefault: () => void) {
@@ -101,7 +123,7 @@ export function GoalPeriodCalendar({ onApply, onSkip }: {
   const entering = reducedMotion || !direction ? undefined : direction > 0 ? enterNext : enterPrevious;
 
   return (
-    <View style={[styles.calendar, dark && styles.calendarDark]} testID="goal-period-calendar">
+    <View style={styles.calendar} testID="goal-period-calendar">
       <View style={styles.fields}>
         {[{ label: '開始日', date: startDate, active: !startDate || !!deadline },
           { label: '終了日', date: deadline, active: !!startDate && !deadline }].map(field => (
@@ -115,29 +137,56 @@ export function GoalPeriodCalendar({ onApply, onSkip }: {
         ))}
       </View>
       <View style={styles.monthRow}>
-        <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[typography.section, { color: ink }]}>
-          {month.getFullYear()}年{month.getMonth() + 1}月
-        </Text>
+        <View style={styles.monthTitle}>
+          <Press accessibilityLabel={choosingYear ? '年の選択を閉じる' : `${displayedYear}年。表示する年を選ぶ`}
+            accessibilityState={{ expanded: choosingYear }} onPress={toggleYearPicker}
+            style={[styles.yearToggle, { backgroundColor: band }]}>
+            <Text style={[typography.section, { color: accent }]}>{displayedYear}年</Text>
+            <Svg width={14} height={14} viewBox="0 0 16 16" aria-hidden>
+              <Path d={choosingYear ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'} fill="none"
+                stroke={accent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+          </Press>
+          {!choosingYear && <Text accessibilityLiveRegion="polite" style={[typography.section, { color: ink }]}>
+            {month.getMonth() + 1}月
+          </Text>}
+        </View>
         <View style={styles.monthButtons}>
-          {[-1, 1].map(offset => (
-            <Press key={offset} accessibilityLabel={offset < 0 ? '前の月' : '次の月'}
-              disabled={offset < 0 && !previousEnabled} onPress={() => browse(offset)}
-              style={[styles.monthButton, { backgroundColor: surface }, offset < 0 && !previousEnabled && styles.disabled]}>
+          {[-1, 1].map(offset => {
+            const disabled = offset < 0 ? !previousEnabled : !nextEnabled;
+            const label = choosingYear ? (offset < 0 ? '前の年一覧' : '次の年一覧') : (offset < 0 ? '前の月' : '次の月');
+            return <Press key={offset} accessibilityLabel={label} accessibilityState={{ disabled }}
+              disabled={disabled} onPress={() => browse(offset)}
+              style={[styles.monthButton, { backgroundColor: surface }, disabled && styles.disabled]}>
               <Svg width={16} height={16} viewBox="0 0 16 16" aria-hidden>
                 <Path d={offset < 0 ? 'M10 3.5L5.5 8l4.5 4.5' : 'M6 3.5L10.5 8 6 12.5'}
                   fill="none" stroke={ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
-            </Press>
-          ))}
+            </Press>;
+          })}
         </View>
       </View>
-      <View style={styles.week} aria-hidden>
+      {choosingYear && <View style={styles.yearPicker}>
+        <Text accessibilityRole="header" style={[typography.small, { color: ink }]}>表示する年を選ぶ</Text>
+        <View style={styles.yearGrid}>
+          {Array.from({ length: Math.min(yearsPerPage, lastYear - firstYearOnPage + 1) }, (_, index) => {
+            const year = firstYearOnPage + index;
+            const selected = year === displayedYear;
+            return <Press key={year} accessibilityLabel={`${year}年を表示`} accessibilityState={{ selected }}
+              onPress={() => chooseYear(year)}
+              style={[styles.yearOption, { backgroundColor: selected ? accent : surface }]}>
+              <Text style={[typography.strong, { color: selected ? onAccent : ink }]}>{year}年</Text>
+            </Press>;
+          })}
+        </View>
+      </View>}
+      {!choosingYear && <View style={styles.week} aria-hidden>
         {weekdays.map((day, index) => (
           <Text key={day} style={[typography.small, styles.weekday,
-            { color: index === 0 ? (dark ? '#ffb5af' : palette.danger) : accent }]}>{day}</Text>
+            { color: index === 0 ? palette.danger : accent }]}>{day}</Text>
         ))}
-      </View>
-      <View style={styles.grid}>
+      </View>}
+      {!choosingYear && <View style={styles.grid}>
         <Animated.View key={monthKey} entering={entering}>
           {Array.from({ length: 6 }, (_, week) => (
             <View key={week} style={styles.week}>
@@ -183,7 +232,7 @@ export function GoalPeriodCalendar({ onApply, onSkip }: {
             </View>
           ))}
         </Animated.View>
-      </View>
+      </View>}
       <View style={[styles.footer, { borderTopColor: band }]}>
         <Text accessibilityLiveRegion="polite" style={[typography.small, styles.summary, { color: ink }]}>
           {totalDays ? `${totalDays}日間` : startDate ? '終了日を選んでください' : '開始日を選んでください'}
@@ -203,10 +252,15 @@ export function GoalPeriodCalendar({ onApply, onSkip }: {
 const styles = StyleSheet.create({
   calendar: { padding: gap(2), borderWidth: 1, borderColor: palette.line, borderRadius: corner.panel,
     backgroundColor: palette.surface },
-  calendarDark: { borderColor: colors.dark['olive-2'], backgroundColor: colors.dark.surface },
   fields: { flexDirection: 'row', gap: gap(2), marginBottom: gap(2) },
   field: { flex: 1, padding: gap(2), borderWidth: 1, borderColor: 'transparent', borderRadius: corner.control },
   monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: gap(1) },
+  monthTitle: { flexDirection: 'row', alignItems: 'center', gap: gap(2), flexShrink: 1 },
+  yearToggle: { flexDirection: 'row', alignItems: 'center', gap: gap(1), minHeight: 44,
+    paddingHorizontal: gap(2), borderRadius: corner.control },
+  yearPicker: { gap: gap(2), paddingHorizontal: gap(1), paddingBottom: gap(2) },
+  yearGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: gap(2) },
+  yearOption: { width: '31%', minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: corner.control },
   monthButtons: { flexDirection: 'row', gap: gap(1) },
   monthButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   week: { flexDirection: 'row' },

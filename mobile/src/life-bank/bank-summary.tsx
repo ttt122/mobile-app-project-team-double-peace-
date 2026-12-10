@@ -1,34 +1,20 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import type { LifeBankService } from '@/services/life-bank';
-import { Action } from './interactions';
-import { Metric } from './ledger';
+import type { BankSummary } from '@/services/bank';
 import { ProgressFill, Reveal } from './motion';
 import { formatYen } from './overview';
 import { SectionHeader } from './page';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
-import { useServiceQuery } from './use-service-query';
 
-const loadSummary = (api: LifeBankService) => api.getBankSummary();
-
-export function BankAnalytics() {
-  const summary = useServiceQuery(loadSummary);
+export function BankAnalytics({ summary }: { summary: BankSummary }) {
   const { balanceVisible } = useLifeBank();
-
-  if (summary.status === 'loading') return <Text style={typography.muted}>口座の集計を読み込んでいます…</Text>;
-  if (summary.status === 'error' || !summary.value) return <View style={styles.panel}>
-    <Text style={typography.muted}>口座の集計を読み込めませんでした。</Text>
-    <Action label="集計を再読み込み" onPress={summary.retry} />
-  </View>;
-  const { income, assetSeries, earningsByCategory, earningsByGoal, depositCount } = summary.value;
+  const { assetSeries, earningsByCategory, earningsByGoal, depositCount } = summary;
+  if (!(balanceVisible && depositCount > 0) && !earningsByCategory.length && !earningsByGoal.length) return null;
   const max = Math.max(1, ...assetSeries.map(item => Math.abs(item.balance)));
 
   return (
     <Reveal style={styles.panel}>
-      <SectionHeader title="期間別の入金" />
-      <View style={styles.row}><Metric label="本日" value={income.today} /><Metric label="今週" value={income.week} /></View>
-      <View style={styles.row}><Metric label="今月" value={income.month} /><Metric label="今年" value={income.year} /></View>
       {balanceVisible && depositCount > 0 && <>
         <SectionHeader title="残高の推移（14日間）" />
         <View style={styles.chart}>
@@ -72,7 +58,6 @@ function AmountRow({ label, amount, visible }: { label: string; amount: number; 
 const styles = StyleSheet.create({
   panel: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1,
     borderRadius: corner.panel, padding: gap(4), gap: gap(2) },
-  row: { flexDirection: 'row', gap: gap(2) },
   entry: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: gap(2) },
   copy: { flex: 1 },
   chart: { flexDirection: 'row', height: 100, gap: 3 },

@@ -123,6 +123,12 @@ export function createRepositories(db: QueryConnection) {
                 SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) AS income, SUM(amount) AS net
          FROM transactions GROUP BY date ORDER BY date`,
       ),
+      getHourlyIncome: (start: number, end: number) => db.getAllAsync<{ hour: number; income: number }>(
+        `SELECT CAST(strftime('%H', created_at / 1000.0, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+                SUM(amount) AS income FROM transactions
+         WHERE type = 'deposit' AND amount > 0 AND created_at >= ? AND created_at < ?
+         GROUP BY hour`, start, end,
+      ),
       getCategoryEarnings: () => db.getAllAsync<{ category: string; earned: number; depositCount: number }>(
         `SELECT category, SUM(amount) AS earned, COUNT(*) AS depositCount
          FROM transactions WHERE amount > 0 GROUP BY category ORDER BY earned DESC, category`,

@@ -1,13 +1,11 @@
 // Inspired by Lucian UX/UI Prompt #215 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#215
-import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
   type ComponentRef, type PropsWithChildren,
 } from 'react';
 import {
-  Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text,
-  useColorScheme, View,
+  Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import Animated, {
   cancelAnimation, Easing, Keyframe, useAnimatedStyle, useSharedValue,
@@ -24,7 +22,7 @@ import {
   goalChatHistoryLimit, requestLocalAiPlan, requestLocalAiQuestion,
   type AiPlanDraft, type AiPlanRequest,
 } from '@/services/local-ai';
-import { colors, layout } from '@/theme/tokens';
+import { layout } from '@/theme/tokens';
 
 import { GoalChatPlan } from './goal-chat-plan';
 import { GoalPeriodCalendar } from './goal-period-calendar';
@@ -79,12 +77,10 @@ export function GoalChatLauncher({ label = '目標を追加' }: { label?: string
   const launch = useGoalChat();
   return (
     <Press accessibilityLabel={label} onPress={launch} style={styles.launcher}>
-      <View style={styles.glow} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <LinearGradient colors={['#a3f1dc', '#6ec4c6', '#b6a3ed']} start={{ x: 0.08, y: 0 }} end={{ x: 1, y: 1 }} style={styles.aurora}>
-          <Svg width={21} height={21} viewBox="0 0 24 24">
-            <Path d="M12 5v14M5 12h14" fill="none" stroke="#18343a" strokeWidth={2} strokeLinecap="round" />
-          </Svg>
-        </LinearGradient>
+      <View style={styles.addMark} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Svg width={21} height={21} viewBox="0 0 24 24">
+          <Path d="M12 5v14M5 12h14" fill="none" stroke={palette.ink} strokeWidth={2} strokeLinecap="round" />
+        </Svg>
       </View>
       <Text style={typography.strong}>{label}</Text>
     </Press>
@@ -105,7 +101,6 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
 }) {
   const { run, busy } = useStore();
   const { reducedMotion } = useLifeBank();
-  const dark = useColorScheme() === 'dark';
   const [messages, setMessages] = useState(initialMessages);
   const [phase, setPhase] = useState<Phase>('title');
   const [title, setTitle] = useState('');
@@ -255,8 +250,6 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
   const canType = phase !== 'connect' && phase !== 'period' && !pending;
   const placeholder = phase === 'title' ? '例：自分で家計簿アプリを作る'
     : phase === 'review' ? '計画への変更や希望を書く' : 'AIに回答する';
-  const textColor = dark ? colors.dark.text : palette.ink;
-  const accent = dark ? colors.dark.gold : palette.goldInk;
 
   return (
     <Modal visible={visible} transparent animationType={reducedMotion ? 'none' : 'fade'}
@@ -265,20 +258,20 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
         <Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} importantForAccessibility="no" />
         <SafeAreaView edges={['top', 'bottom', 'left', 'right']} pointerEvents="box-none" style={styles.safe}>
           <Animated.View entering={reducedMotion ? undefined : panelEntrance} accessibilityViewIsModal
-            onAccessibilityEscape={close} style={[styles.panel, dark && styles.panelDark]}>
-            <LinearGradient colors={['#253c3b', '#42435e', '#615536']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.header}>
-              <View style={styles.aiMark}><Icon name="star" color="#d8f9ee" size={19} /></View>
+            onAccessibilityEscape={close} style={styles.panel}>
+            <View style={styles.header}>
+              <View style={styles.aiMark}><Icon name="star" color={palette.goldInk} size={19} /></View>
               <View style={styles.headerCopy}>
-                <Text accessibilityRole="header" style={styles.heading}>AIと目標をつくる</Text>
-                <Text style={styles.headerNote}>LIFE BANK ／ ローカルAI</Text>
+                <Text accessibilityRole="header" style={typography.strong}>AIと目標をつくる</Text>
+                <Text style={typography.small}>LIFE BANK ／ ローカルAI</Text>
               </View>
               <Press accessibilityLabel="最初から" disabled={!!pending || busy} onPress={reset} style={styles.headerButton}>
-                <Icon name="refresh" color={palette.surface} size={18} />
+                <Icon name="refresh" color={palette.ink} size={18} />
               </Press>
               <Press accessibilityLabel="チャットを閉じる" onPress={close} style={styles.headerButton}>
-                <Icon name="close" color={palette.surface} size={20} />
+                <Icon name="close" color={palette.ink} size={20} />
               </Press>
-            </LinearGradient>
+            </View>
             <ScrollView ref={scroll} style={styles.transcript} contentContainerStyle={styles.messages}
               keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
               onContentSizeChange={() => {
@@ -289,16 +282,16 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
               }}>
               {messages.map(({ role, text }, index) => (
                 <Animated.View key={index} entering={reducedMotion ? undefined : bubbleEntrance}
-                  style={[styles.bubble, role === 'user' ? styles.userBubble : dark && styles.aiBubbleDark]}>
+                  style={[styles.bubble, role === 'user' && styles.userBubble]}>
                   <Text accessibilityLabel={`${role === 'ai' ? 'AI' : 'あなた'}：${text}`}
-                    style={[typography.body, { color: role === 'user' ? palette.surface : textColor }]}>{text}</Text>
+                    style={typography.body}>{text}</Text>
                 </Animated.View>
               ))}
               {phase === 'period' && <View onLayout={({ nativeEvent }) => scrollToBlock('calendar', nativeEvent.layout.y)}>
                 <GoalPeriodCalendar onApply={selectPeriod} onSkip={() => selectPeriod(emptyPeriod)} />
               </View>}
               {phase === 'connect' && !pending &&
-                <Text style={[typography.small, { color: textColor }]}>AIと話すには、MacのローカルAIに接続します。</Text>}
+                <Text style={typography.small}>AIと話すには、MacのローカルAIに接続します。</Text>}
               {settingsOpen && <View style={styles.connection}
                 onLayout={({ nativeEvent }) => scrollToBlock('settings', nativeEvent.layout.y)}>
                 <Field label="MacのAIサーバーURL" value={url} onChangeText={setUrl}
@@ -306,11 +299,11 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
                 <Field label="接続コード" value={token} onChangeText={setToken}
                   autoCapitalize="none" autoCorrect={false} secureTextEntry editable={!pending} />
               </View>}
-              {pending && <View style={[styles.bubble, styles.typing, dark && styles.aiBubbleDark]} accessibilityLiveRegion="polite">
+              {pending && <View style={[styles.bubble, styles.typing]} accessibilityLiveRegion="polite">
                 <View style={styles.dots} aria-hidden><TypingDot delay={0} /><TypingDot delay={150} /><TypingDot delay={300} /></View>
-                <Text style={[typography.small, { color: textColor }]}>{pending === 'question' ? '質問を考えています' : '計画を考えています'}</Text>
+                <Text style={typography.small}>{pending === 'question' ? '質問を考えています' : '計画を考えています'}</Text>
               </View>}
-              {error && <Text accessibilityRole="alert" style={[typography.small, { color: dark ? '#ffb5af' : palette.danger }]}
+              {error && <Text accessibilityRole="alert" style={[typography.small, styles.error]}
                 onLayout={({ nativeEvent }) => scrollToBlock('error', nativeEvent.layout.y)}>{error}</Text>}
               {failed && !pending && <Press style={styles.chip} onPress={() => { void send(failed); }}>
                 <Text style={styles.chipText}>{error ? 'もう一度試す' : 'AIに相談する'}</Text>
@@ -327,18 +320,18 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
                   onSave={() => { void save(); }} />
               </View>}
             </ScrollView>
-            {phase !== 'period' && <View style={[styles.footer, dark && styles.footerDark]}>
+            {phase !== 'period' && <View style={styles.footer}>
               {replies.length > 0 && <View style={styles.replies}>{replies.map(reply => (
-                <Press key={reply} style={[styles.chip, dark && styles.chipDark]} onPress={() => submit(reply)}>
-                  <Text style={[styles.chipText, { color: accent }]}>{reply}</Text>
+                <Press key={reply} style={styles.chip} onPress={() => submit(reply)}>
+                  <Text style={styles.chipText}>{reply}</Text>
                 </Press>
               ))}</View>}
               <View style={styles.composer}>
                 {canType && <MotionInput testID={`goal-chat-message-${phase}`} accessibilityLabel="チャットのメッセージ"
                   value={value} onChangeText={setValue}
-                  placeholder={placeholder} placeholderTextColor={dark ? '#c2c0b6' : palette.muted} autoCorrect={false}
+                  placeholder={placeholder} placeholderTextColor={palette.muted} autoCorrect={false}
                   maxLength={phase === 'title' ? 80 : 220} returnKeyType="send" onSubmitEditing={() => submit()}
-                  style={[typography.body, styles.input, { color: textColor }, dark && styles.inputDark]} />}
+                  style={[typography.body, styles.input]} />}
                 {canType && <Press accessibilityLabel="メッセージを送信" disabled={!value.trim() || busy}
                   style={[styles.send, !value.trim() && styles.sendDisabled]} onPress={() => submit()}>
                   <Icon name="arrow" size={19} color={palette.surface} />
@@ -348,7 +341,7 @@ function GoalChat({ visible, profile, url, setUrl, token, setToken, onClose, onC
                     if (!settingsOpen) target.current = 'settings';
                     setSettingsOpen(current => !current);
                   }}>
-                  <Icon name="settings" color={accent} size={19} />
+                  <Icon name="settings" color={palette.goldInk} size={19} />
                 </Press>}
               </View>
             </View>}
@@ -375,42 +368,38 @@ function TypingDot({ delay }: { delay: number }) {
 const styles = StyleSheet.create({
   launcher: { minHeight: 60, padding: gap(2), flexDirection: 'row', alignItems: 'center', gap: gap(3),
     backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.goldLine, borderRadius: corner.panel },
-  glow: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#6ec4c6', padding: 3,
-    shadowColor: '#699bbd', shadowOpacity: 0.72, shadowRadius: 10, shadowOffset: { width: 0, height: 1 }, elevation: 5 },
-  aurora: { flex: 1, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e1fff6' },
+  addMark: { width: 40, height: 40, borderRadius: 20, backgroundColor: palette.gold,
+    alignItems: 'center', justifyContent: 'center' },
   modal: { flex: 1, backgroundColor: palette.scrim },
   safe: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: gap(2), paddingBottom: gap(2) },
   panel: { width: '100%', maxWidth: layout.maxWidth, height: '90%', borderRadius: 24, overflow: 'hidden',
     backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line },
-  panelDark: { backgroundColor: colors.dark.surface, borderColor: colors.dark['olive-2'] },
-  header: { flexDirection: 'row', alignItems: 'center', gap: gap(2), paddingHorizontal: gap(3), paddingVertical: gap(2) },
-  aiMark: { width: 37, height: 37, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: '#ffffff23' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: gap(2), paddingHorizontal: gap(3), paddingVertical: gap(2),
+    backgroundColor: palette.surface, borderBottomWidth: 1, borderBottomColor: palette.line },
+  aiMark: { width: 37, height: 37, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: palette.goldSoft },
   headerCopy: { flex: 1 },
-  heading: { ...typography.strong, color: palette.surface },
-  headerNote: { ...typography.small, color: '#e0eae6' },
   headerButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
   transcript: { flex: 1 },
   messages: { padding: gap(3), gap: gap(2) },
   bubble: { maxWidth: '86%', paddingHorizontal: gap(3), paddingVertical: gap(2), borderRadius: 15,
-    borderBottomLeftRadius: 5, alignSelf: 'flex-start', backgroundColor: palette.background },
-  aiBubbleDark: { backgroundColor: colors.dark['olive-3'] },
-  userBubble: { alignSelf: 'flex-end', backgroundColor: '#3f6260', borderBottomLeftRadius: 15, borderBottomRightRadius: 5 },
+    borderBottomLeftRadius: 5, alignSelf: 'flex-start', backgroundColor: palette.surface,
+    borderWidth: 1, borderColor: palette.line },
+  userBubble: { alignSelf: 'flex-end', backgroundColor: palette.goldSoft, borderColor: palette.goldLine,
+    borderBottomLeftRadius: 15, borderBottomRightRadius: 5 },
   connection: { backgroundColor: palette.surface, padding: gap(3), borderRadius: corner.panel, gap: gap(2) },
   typing: { flexDirection: 'row', alignItems: 'center', gap: gap(2) },
   dots: { flexDirection: 'row', gap: 3, alignItems: 'center' },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.dark.gold },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: palette.goldInk },
+  error: { color: palette.danger },
   footer: { borderTopWidth: 1, borderTopColor: palette.line, padding: gap(2), gap: gap(1) },
-  footerDark: { borderTopColor: colors.dark['olive-2'] },
   replies: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: gap(1), paddingBottom: gap(1) },
   chip: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', borderRadius: 22,
     borderWidth: 1, borderColor: palette.goldLine, backgroundColor: palette.surface, paddingHorizontal: gap(3) },
-  chipDark: { backgroundColor: colors.dark.surface, borderColor: colors.dark['olive-2'] },
   chipText: { ...typography.small, color: palette.goldInk, fontWeight: '600' },
   composer: { flexDirection: 'row', alignItems: 'center', gap: gap(1) },
   input: { flex: 1, minWidth: 0, minHeight: 44, borderRadius: corner.control, borderWidth: 1, borderColor: palette.line,
     backgroundColor: palette.background, paddingHorizontal: gap(2), fontSize: 16 },
-  inputDark: { backgroundColor: colors.dark.bg },
   send: { minWidth: 44, minHeight: 44, borderRadius: corner.control, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#3f6260' },
+    backgroundColor: palette.goldInk },
   sendDisabled: { opacity: 0.5 },
 });

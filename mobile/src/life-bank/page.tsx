@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router, useFocusEffect, useIsFocused, useRoute } from 'expo-router';
 import { useCallback, useRef, useState, type ComponentRef, type PropsWithChildren, type Ref } from 'react';
 import {
@@ -13,6 +14,8 @@ import { Reveal } from './motion';
 import { useLifeBank } from './session';
 import { corner, gap, palette, typography } from './theme';
 import { layout } from '@/theme/tokens';
+
+const brandMark = require('../../assets/images/life-bank-mark.png');
 
 const menuItems = [
   { label: '設定', path: '/more', icon: 'settings' },
@@ -33,8 +36,10 @@ function PageHeader({ demo, refreshing, reload }: { demo: boolean; refreshing: b
     <>
       <View style={styles.header}>
         <View style={styles.brand}>
-          <View style={styles.brandIcon}><Icon name="bank" size={20} color={palette.goldSoft} /></View>
-          <Text style={styles.brandText}>LIFE BANK</Text>
+          <View style={styles.brandIcon}>
+            <Image source={brandMark} contentFit="contain" accessible={false} style={styles.brandMark} />
+          </View>
+          <Text style={styles.brandText}>DO PANK</Text>
         </View>
         <View style={styles.headerActions} onLayout={event => setActionsTop(event.nativeEvent.layout.y)}>
           {demo ? (
@@ -206,7 +211,9 @@ const styles = StyleSheet.create({
     backgroundColor: palette.surface, gap: gap(2),
   },
   brand: { flexDirection: 'row', alignItems: 'center', gap: gap(2), flexShrink: 1 },
-  brandIcon: { width: 34, height: 34, borderRadius: corner.control, backgroundColor: palette.solid, alignItems: 'center', justifyContent: 'center' },
+  brandIcon: { width: 34, height: 34, borderRadius: corner.control, borderWidth: 1, borderColor: palette.line,
+    backgroundColor: palette.surface, alignItems: 'center', justifyContent: 'center' },
+  brandMark: { width: 26, height: 26 },
   brandText: { color: palette.ink, fontSize: 15, fontWeight: '700', letterSpacing: 2.2, flexShrink: 1 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: gap(1) },
   menuToggle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center',

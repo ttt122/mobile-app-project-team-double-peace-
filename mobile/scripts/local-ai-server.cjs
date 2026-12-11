@@ -13,6 +13,9 @@ const model = process.env.LOCAL_AI_MODEL || 'qwen3.5:9b';
 const token = process.env.LOCAL_AI_TOKEN || randomBytes(12).toString('hex');
 const ollama = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 const maxBody = 32_000;
+const requestedTimeout = Number(process.env.LOCAL_AI_COACH_TIMEOUT_MS);
+const coachTimeout = Number.isSafeInteger(requestedTimeout) && requestedTimeout > 0
+  ? Math.min(requestedTimeout, 110_000) : 110_000;
 
 function send(response, status, value) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -148,7 +151,7 @@ async function generate(input, question) {
 async function generateCoach(input, signal) {
   if (input.op === 'question' && input.context.answers.length >= coachQuestionLimit) return { ready: true };
   const { format, tokens, prompt } = coachPrompt(input);
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(coachTimeout)]);
   let feedback = '';
   let structured = true;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -212,10 +215,11 @@ const server = createServer(async (request, response) => {
 server.listen(port, host, () => {
   console.log(`LIFE BANK local AI / model: ${model}`);
   console.log(`Connection code: ${token}`);
-  console.log(`Simulator URL: http://127.0.0.1:${port}`);
+  const listeningPort = server.address().port;
+  console.log(`Simulator URL: http://127.0.0.1:${listeningPort}`);
   for (const addresses of Object.values(networkInterfaces())) {
     for (const address of addresses || []) {
-      if (address.family === 'IPv4' && !address.internal) console.log(`Phone URL: http://${address.address}:${port}`);
+      if (address.family === 'IPv4' && !address.internal) console.log(`Phone URL: http://${address.address}:${listeningPort}`);
     }
   }
   console.log('Keep this Mac and Ollama running. Use a trusted local network.');

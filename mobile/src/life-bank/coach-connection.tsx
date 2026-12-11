@@ -20,13 +20,13 @@ export function useCoachConnection() {
   return connection;
 }
 
-export function CoachConnectionFields({ disabled }: { disabled?: boolean }) {
+export function CoachConnectionFields({ disabled, onConnect }: { disabled?: boolean; onConnect?: () => void }) {
   const { url, token, setUrl, setToken } = useCoachConnection();
   return <View style={{ gap: gap(2) }}>
     <Field label="MacのAIサーバーURL" value={url} onChangeText={setUrl}
       autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!disabled} />
     <Field label="接続コード" value={token} onChangeText={setToken}
-      autoCapitalize="none" autoCorrect={false} secureTextEntry editable={!disabled} />
+      autoCapitalize="none" autoCorrect={false} secureTextEntry editable={!disabled} returnKeyType="go" onSubmitEditing={onConnect} />
   </View>;
 }
 

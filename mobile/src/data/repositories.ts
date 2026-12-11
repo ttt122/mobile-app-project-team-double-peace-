@@ -19,11 +19,18 @@ export function createRepositories(db: QueryConnection) {
     membership: membershipRepository(db),
     missionTimer: missionTimerRepository(db),
     async clearAll(): Promise<void> {
-      for (const table of ['mission_activity', 'mission_timer', 'membership_changes', 'membership_months',
+      for (const table of ['coach_draft', 'mission_activity', 'mission_timer', 'membership_changes', 'membership_months',
         'membership', 'quests', 'goals', 'profile', 'transactions', 'purchases', 'health_sim']) {
         await db.runAsync(`DELETE FROM ${table}`);
       }
       await db.runAsync("DELETE FROM sqlite_sequence WHERE name IN ('goals', 'quests', 'transactions', 'purchases')");
+    },
+    coachDraft: {
+      get: () => db.getFirstAsync<{ payload: string }>('SELECT payload FROM coach_draft WHERE id = 1'),
+      put: (payload: string) => db.runAsync(
+        'INSERT INTO coach_draft(id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload', payload,
+      ),
+      remove: () => db.runAsync('DELETE FROM coach_draft'),
     },
     profile: {
       get: () => db.getFirstAsync<Profile>(

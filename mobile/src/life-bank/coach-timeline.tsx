@@ -39,7 +39,7 @@ export function CoachTimeline({ milestones, scroll, offset = 0, onOpen, statuses
   const origin = useSharedValue(0);
   const length = useSharedValue(0);
   const { y, viewport, height } = scroll;
-  const centered = width >= 304 && fontScale <= 1.25;
+  const centered = width >= 292 && fontScale <= 1.25;
   const tip = useDerivedValue(() => {
     const total = length.get();
     const visible = viewport.get();
@@ -100,7 +100,7 @@ function TimelineCard({ item, tip, index, onOpen, status, centered, reducedMotio
     onLayout={({ nativeEvent }) => position.set(nativeEvent.layout.y + dotOrigin)}>
     <Animated.View pointerEvents="none" style={[styles.dot, { left: centered ? '50%' : 10 }, dotMotion]} />
     <Animated.View style={[centered ? styles.half : styles.full, cardMotion]}>
-      <Press accessibilityLabel={coachHorizonLabels[item.id] + '、' + item.title + (status ? '、' + status : '')}
+      <Press accessibilityLabel={[coachHorizonLabels[item.id], item.title, item.description, item.date, status].filter(Boolean).join('、')}
         style={styles.card} onPress={() => onOpen(item)}>
         <View style={styles.label}>
           <Text style={styles.horizon}>{coachHorizonLabels[item.id]}</Text>

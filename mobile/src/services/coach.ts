@@ -40,7 +40,7 @@ export type CoachPlan = {
 export type CoachRequest =
   | { op: 'question'; context: CoachContext }
   | { op: 'roadmap'; context: CoachContext; instruction?: string; current?: CoachCard[] }
-  | { op: 'steps'; context: CoachContext; milestone: CoachCard; blockedTitles: string[]; startDay?: string; targetDay?: string }
+  | { op: 'steps'; context: CoachContext; milestone: CoachCard; blockedTitles: string[]; startDay?: string; targetDay?: string; starter?: boolean; instruction?: string; current?: CoachCard[] }
   | { op: 'milestone' | 'step'; context: CoachContext; current: CoachCard; instruction: string }
   | { op: 'mission'; context: CoachContext; current: MissionContent; step: CoachCard; instruction: string };
 export type CoachResult = CoachQuestion | { ready: true } | ProposedRoadmap | { steps: ProposedStep[] } | CoachCard | MissionContent;
@@ -119,7 +119,7 @@ function readCard(value: unknown): CoachCard {
   return { title: text(row.title, 80, '見出し'), description: text(row.description, 200, '内容'),
     doneWhen: text(row.doneWhen, 160, '達成条件') };
 }
-export function readCoachMission(value: unknown, dailyMinutes: number, manual = false): MissionContent {
+export function readCoachMission(value: unknown, dailyMinutes: number): MissionContent {
   const row = object(value);
   const role = row.role as AiQuestRole;
   if (!aiQuestRoles.includes(role)) fail('ミッションの種類を選んでください。');
@@ -134,7 +134,7 @@ export function readCoachMission(value: unknown, dailyMinutes: number, manual = 
       || instructions.some(item => genericTitle.test(item) || normalize(item).length < 5)) fail('ミッションの作業と完了条件を具体的にしてください。');
   if (deriveCompletionType(slot.kind, title, objective) !== slot.completionType
       || (role === 'focus' && (minutes !== slot.minutes || !/30分間/.test(title)))) {
-    fail('集中ミッションは「30分間」と書き、所要時間を30分にしてください。他の種類はタイトルに計測時間を入れません。');
+    fail('集中ミッションは「30分間」と書き、所要時間を30分にしてください。他の種類はタイトルに「5分」などの数値と時間単位を書かず、手順欄に時間を書いてください。');
   }
   const level = row.level as MissionContent['level'];
   if (!['beginner', 'intermediate', 'advanced'].includes(level)) fail('難易度が不正です。');
@@ -147,7 +147,7 @@ export function readCoachMission(value: unknown, dailyMinutes: number, manual = 
     tools: texts(row.tools, 0, 4, 45, '道具'), next: text(row.next, 160, '次の行動'),
     tips: row.tips === undefined ? '' : text(row.tips, 160, 'ヒント', true),
     resourceFocus: /https?:\/\//i.test(focus) ? '' : focus,
-    learningPrompt: text(row.learningPrompt, 600, 'AI学習プロンプト', manual),
+    learningPrompt: text(row.learningPrompt ?? '', 600, 'AI学習プロンプト', true),
   };
 }
 
@@ -166,11 +166,21 @@ export function validateCoachResponse(req: CoachRequest, value: unknown): CoachR
       const milestones = list(row.milestones, 5, 5, 'ロードマップ').map(item => {
         const milestone = object(item);
         if (typeof milestone.optional !== 'boolean') fail('計画の必須・任意を確認してください。');
-        return { ...readCard(item), day: integer(milestone.day, 1, coachMaxDays(req.context), '到達日'), optional: milestone.optional };
+        return { ...readCard(item), day: integer(milestone.day, 1, 3650, '到達日'), optional: milestone.optional };
       });
       if (milestones.some((item, index) => index > 0 && item.day < milestones[index - 1].day)
           || new Set(milestones.map(item => normalize(item.title))).size !== 5 || milestones[0].optional) {
         fail('5段階の到達点を重複なく時系列に並べてください。');
+      }
+      const cap = coachMaxDays(req.context);
+      const last = milestones.at(-1)!.day;
+      if (last > cap) {
+        const first = milestones[0].day;
+        const week = Math.min(first, cap);
+        for (const milestone of milestones) {
+          const portion = last > first ? (milestone.day - first) / (last - first) : 0;
+          milestone.day = week + Math.round(portion * (cap - week));
+        }
       }
       return { summary: text(row.summary, 220, '目標の理解'), assumptions: texts(row.assumptions, 0, 4, 140, '仮定'),
         success: text(row.success, 160, '達成条件'), review: text(row.review, 160, '振り返り'), milestones };
@@ -188,6 +198,23 @@ export function validateCoachResponse(req: CoachRequest, value: unknown): CoachR
         });
         return { ...readCard(step), missions };
       });
+      if (req.startDay && req.targetDay) {
+        const availableDays = coachMaxDays({ start: req.startDay, deadline: req.targetDay });
+        let day = 1;
+        let used = 0;
+        for (const mission of steps.flatMap(step => step.missions)) {
+          if (used + mission.minutes > req.context.dailyMinutes) {
+            day += 1;
+            used = 0;
+          }
+          used += mission.minutes;
+        }
+        if (day > availableDays) fail('期間と1日の作業時間に収まる数に減らしてください。');
+      }
+      if (req.starter && steps[0].missions[0].minutes > 10) fail('最初の作業は10分以内にしてください。');
+      if (req.current && (steps.length + req.current.length > 5 || steps.some(step => req.current?.some(current => normalize(step.title) === normalize(current.title))))) {
+        fail('既存のステップと重複させず、合計5件以内にしてください。');
+      }
       if (new Set(steps.map(item => normalize(item.title))).size < steps.length) fail('ステップの見出しが重複しています。');
       return { steps };
     }
@@ -206,11 +233,14 @@ export function readCoachRequest(value: unknown): CoachRequest {
       instruction: row.instruction === undefined ? undefined : text(row.instruction, 240, '修正内容'),
       current: row.current === undefined ? undefined : list(row.current, 5, 5, '段階').map(readCard) };
     case 'steps': return { op: row.op, context, milestone: readCard(row.milestone),
+      instruction: row.instruction === undefined ? undefined : text(row.instruction, 240, '修正内容'),
+      current: row.current === undefined ? undefined : list(row.current, 1, 4, '既存ステップ').map(readCard),
+      starter: row.starter === true,
       startDay: row.startDay === undefined ? undefined : dateKey(row.startDay), targetDay: row.targetDay === undefined ? undefined : dateKey(row.targetDay),
       blockedTitles: texts(row.blockedTitles, 0, 75, 80, '既存ミッション') };
     case 'milestone':
     case 'step': return { op: row.op, context, current: readCard(row.current), instruction: text(row.instruction, 240, '修正内容') };
-    case 'mission': return { op: row.op, context, current: readCoachMission(row.current, context.dailyMinutes, true),
+    case 'mission': return { op: row.op, context, current: readCoachMission(row.current, context.dailyMinutes),
       step: readCard(row.step), instruction: text(row.instruction, 240, '修正内容') };
     default: return fail('AIの操作が不正です。');
   }
@@ -229,17 +259,23 @@ export function coachMissions(plan: CoachPlan) {
   return plan.milestones.flatMap(milestone => milestone.steps.flatMap(step => step.missions));
 }
 
-export function attachCoachSteps(plan: CoachPlan, id: CoachHorizon, proposal: ProposedStep[], today: string): CoachPlan {
+export function coachStageStart(plan: CoachPlan, id: CoachHorizon, today: string) {
+  const index = coachHorizons.indexOf(id);
+  const earliest = index > 0 ? addDays(plan.milestones[index - 1].date, 1) : plan.start;
+  const date = today > earliest ? today : earliest;
+  return date > plan.milestones[index].date ? plan.milestones[index].date : date;
+}
+
+export function attachCoachSteps(plan: CoachPlan, id: CoachHorizon, proposal: ProposedStep[], today: string, extend = false): CoachPlan {
   const index = coachHorizons.indexOf(id);
   const milestone = plan.milestones[index];
-  if (milestone.steps.length) return plan;
+  if (!extend && milestone.steps.length) return plan;
+  if (!proposal.length || proposal.length + milestone.steps.length > 5) fail('詳細ステップは1〜5件にしてください。');
   const totals = new Map<string, number>();
   for (const mission of coachMissions(plan)) totals.set(mission.date, (totals.get(mission.date) ?? 0) + mission.minutes);
-  const firstDate = index > 0 ? addDays(plan.milestones[index - 1].date, 1) : plan.start;
-  const earliest = firstDate > today ? firstDate : today;
-  let date = earliest > milestone.date ? milestone.date : earliest;
+  let date = coachStageStart(plan, id, today);
   const steps = proposal.map(({ missions, ...step }, i) => {
-    const stepId = `${id}-s${i + 1}`;
+    const stepId = `${id}-s${milestone.steps.length + i + 1}`;
     return { ...step, id: stepId, missions: missions.map((mission, j) => {
       while ((totals.get(date) ?? 0) + mission.minutes > plan.dailyMinutes) {
         if (date === milestone.date) fail('この段階の期間内に収まりません。時間を分けた案を作り直してください。');
@@ -249,10 +285,10 @@ export function attachCoachSteps(plan: CoachPlan, id: CoachHorizon, proposal: Pr
       return { ...mission, id: `${stepId}-m${j + 1}`, date };
     }) };
   });
-  return { ...plan, milestones: plan.milestones.map(item => item.id === id ? { ...item, steps } : item) };
+  return { ...plan, milestones: plan.milestones.map(item => item.id === id ? { ...item, steps: [...item.steps, ...steps] } : item) };
 }
 
-export function validateCoachPlan(value: unknown): CoachPlan {
+export function validateCoachPlan(value: unknown, requireActions = true): CoachPlan {
   const row = object(value);
   if (row.version !== 1) fail('ロードマップのバージョンを確認してください。');
   const start = dateKey(row.start);
@@ -278,7 +314,7 @@ export function validateCoachPlan(value: unknown): CoachPlan {
       const stepId = uniqueId(step.id, `${id}-s`);
       const missions = list(step.missions, 1, 8, 'ミッション').map(item => {
         const input = object(item);
-        const mission = readCoachMission(input, dailyMinutes, true);
+        const mission = readCoachMission(input, dailyMinutes);
         const missionDate = dateKey(input.date);
         if (missionDate < start || missionDate > date) fail('ミッションの日付を目標期間内にしてください。');
         const key = normalize(mission.title);
@@ -291,9 +327,10 @@ export function validateCoachPlan(value: unknown): CoachPlan {
       });
       return { ...readCard(step), id: stepId, missions };
     });
+    if (new Set(steps.map(item => normalize(item.title))).size !== steps.length) fail('同じ段階でステップの見出しが重複しています。');
     return { ...readCard(value), id, date, optional: value.optional, steps };
   });
-  if (milestones[0].optional || !milestones[0].steps.length || milestones.some((item, index) => index > 0 && item.date < milestones[index - 1].date)
+  if (milestones[0].optional || (requireActions && !milestones[0].steps.length) || milestones.some((item, index) => index > 0 && item.date < milestones[index - 1].date)
     || new Set(milestones.map(item => normalize(item.title))).size !== 5 || titles.size > 75) fail('週間ミッションと5段階の日付を確認してください。');
   return { version: 1, start, deadline, dailyMinutes, milestones, answers, abilityNote, revision: integer(row.revision, 0, Number.MAX_SAFE_INTEGER, 'リビジョン'),
     summary: text(row.summary, 220, '目標の理解'), assumptions: texts(row.assumptions, 0, 4, 140, '仮定'),
@@ -335,7 +372,7 @@ export function mergeCoachRoadmap(current: CoachPlan, context: CoachContext, dra
     milestones[i] = { ...milestones[i], date };
   }
   const next = { ...fresh, milestones, revision: current.revision };
-  return current.milestones[0].steps.length ? validateCoachPlan(next) : next;
+  return validateCoachPlan(next, false);
 }
 
 export function moveCoachMission(missions: CoachMission[], index: number, direction: -1 | 1) {
@@ -344,4 +381,28 @@ export function moveCoachMission(missions: CoachMission[], index: number, direct
   const next = [...missions];
   [next[index], next[other]] = [next[other], next[index]];
   return next;
+}
+
+export type CoachDraft = {
+  context: CoachContext;
+  periodChosen: boolean;
+  messages: { role: 'ai' | 'user'; text: string }[];
+  question?: CoachQuestion;
+  plan?: CoachPlan;
+};
+
+export function readCoachDraft(value: unknown): CoachDraft {
+  const row = object(value);
+  const context = parseCoachContext(row.context);
+  const messages = list(row.messages, 0, 40, '会話').map((item): CoachDraft['messages'][number] => {
+    const entry = object(item);
+    if (entry.role !== 'ai' && entry.role !== 'user') fail('会話の送信元が不正です。');
+    return { role: entry.role, text: text(entry.text, 240, 'メッセージ') };
+  });
+  const saved = row.question === undefined ? undefined : object(row.question);
+  const question = saved && { topic: topic(saved.topic), question: text(saved.question, 160, '質問'),
+    choices: texts(saved.choices, 2, 4, 48, '回答候補') };
+  return { context, messages, periodChosen: row.periodChosen === true,
+    question: question && !context.answers.some(item => item.topic === question.topic) ? question : undefined,
+    plan: row.plan === undefined ? undefined : validateCoachPlan(row.plan, false) };
 }

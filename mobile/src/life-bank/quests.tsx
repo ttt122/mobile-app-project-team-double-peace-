@@ -4,6 +4,8 @@ import { useLifeBank as useLifeBankProvider } from '@/features/life-bank/state';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Quest } from '@/data/models';
+import { coachMissions, readSavedCoachPlan } from '@/services/coach';
+import { CoachMissionGuide } from './coach-mission';
 import { Icon } from './icons';
 import { Action, BottomSheet, Press, Pulse, SuccessMark, SwipeConfirm } from './interactions';
 import { amountNumber, formatYen, yenUnit } from './overview';
@@ -62,9 +64,13 @@ export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
   quest: Quest; onClose: () => void; onAwarded: (amount: number) => void;
   onHealth: () => void;
 }) {
-  const { demo, complete } = useLifeBank();
+  const { demo, complete, overview } = useLifeBank();
+  const goal = quest.coachMissionId && overview?.goals.find(item => item.id === quest.goalId);
+  const plan = goal && readSavedCoachPlan(goal.breakdown);
+  const guide = plan && coachMissions(plan).find(item => item.id === quest.coachMissionId);
   const { run, busy, error } = useLifeBankProvider();
   const timer = useMissionTimer();
+  const [guideOpen, setGuideOpen] = useState(false);
   const [confirmed, setConfirmed] = useState<number | null>(null);
   const [confirming, setConfirming] = useState(false);
   const confirmationInFlight = useRef(false);
@@ -99,6 +105,11 @@ export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
           <Text style={typography.small}>{quest.completionType === 'distance' ? `${quest.targetKm} km` : `${quest.minutes}分`}{quest.skill ? ` ・ ${quest.skill}` : ''}{quest.status === 'active' ? ' ・ 進行中' : ''}</Text>
         </View>
         {!!quest.detail && <Text style={typography.body}>{quest.detail}</Text>}
+        {guide && <View style={styles.guide}>
+          <Action label={guideOpen ? '作業手順と教材を閉じる' : '作業手順と教材を見る'}
+            onPress={() => setGuideOpen(open => !open)} />
+          {guideOpen && <CoachMissionGuide mission={guide} />}
+        </View>}
         {!duration && <View style={styles.rewardPanel}>
           <Text style={typography.small}>{confirmed !== null || quest.status === 'done' ? '獲得額' : '達成報酬'}</Text>
           <Text style={[typography.number, styles.sheetReward]}>{amountNumber.format(quest.reward)}<Text style={styles.unit}>{yenUnit}</Text></Text>
@@ -143,6 +154,7 @@ export function QuestDetails({ quest, onClose, onAwarded, onHealth }: {
 }
 
 const styles = StyleSheet.create({
+  guide: { gap: gap(2) },
   list: { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: corner.panel, overflow: 'hidden' },
   row: { minHeight: 76, flexDirection: 'row', alignItems: 'center', padding: gap(3), gap: gap(3), borderRadius: 0 },
   featuredRow: { backgroundColor: palette.goldSoft },

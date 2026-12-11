@@ -7,7 +7,7 @@ import type { EnergyMode, Goal, GoalStatus, HealthSim, Profile, Purchase, Quest 
 import { createRepositories } from '../data/repositories.ts';
 import { getBankSummary } from './bank.ts';
 import { createCoachGoal, getCoachGoal, saveCoachGoal } from './coach-goal.ts';
-import { readSavedCoachPlan, type CoachPlan } from './coach.ts';
+import { readCoachDraft, readSavedCoachPlan, type CoachDraft, type CoachPlan } from './coach.ts';
 import { dateIndex, isDateKey, localDate, type GoalPeriod } from './date.ts';
 import { reachedHealthQuests } from './health.ts';
 import { buildAiBreakdown, buildBreakdown, isIndependentAiGoal, nextAction, pickGoalQuests, resolveCategory } from './plans.ts';
@@ -331,6 +331,14 @@ export function createLifeBankService(
 
     getTransactionHistory: () => transact((repo) => repo.transactions.listRecent()),
 
+    getCoachDraft: () => transact(async repo => {
+      const row = await repo.coachDraft.get();
+      return row ? readCoachDraft(JSON.parse(row.payload)) : null;
+    }),
+    saveCoachDraft: (draft: CoachDraft | null) => transact(async repo => {
+      if (draft) await repo.coachDraft.put(JSON.stringify(readCoachDraft(draft)));
+      else await repo.coachDraft.remove();
+    }),
     getCoachGoal: (id: number) => transact(repo => getCoachGoal(repo, id)),
     createCoachGoal: (title: string, plan: CoachPlan) => transact((repo, now) => createCoachGoal(repo, title, plan, now.getTime())),
     saveCoachGoal: (id: number, expectedRevision: number, plan: CoachPlan) =>

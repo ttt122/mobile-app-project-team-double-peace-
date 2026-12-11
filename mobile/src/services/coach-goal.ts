@@ -40,6 +40,7 @@ export async function createCoachGoal(repo: Repository, title: string, proposal:
     title, category: 'その他', startDate: plan.start, deadline: plan.deadline, breakdown: breakdown(plan), createdAt,
   });
   for (const mission of coachMissions(plan)) await repo.quests.create(quest(id, mission, createdAt));
+  await repo.coachDraft.remove();
   return id;
 }
 

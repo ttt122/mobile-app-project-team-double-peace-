@@ -5,7 +5,7 @@ import { Keyboard, StyleSheet, Text, View } from 'react-native';
 import type { Quest } from '@/data/models';
 import { Field } from '@/features/life-bank/ui';
 import {
-  attachCoachSteps, coachContextFromPlan, coachHorizonLabels, coachMissions, mergeCoachRoadmap,
+  attachCoachSteps, coachContextFromPlan, coachHorizonLabels, coachMissions, coachStageStart, mergeCoachRoadmap,
   moveCoachMission, readCoachMission, validateCoachPlan, type CoachHorizon, type CoachMilestone,
   type CoachMission, type CoachPlan, type CoachRequest, type CoachResult,
 } from '@/services/coach';
@@ -29,10 +29,10 @@ type Generate = { request: CoachRequest; apply: (result: CoachResult) => void };
 type Selection = { horizon?: CoachHorizon; step?: string; mission?: string };
 
 export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, timerQuestId, readOnly, disabled, dirty = true,
-  externalPending, onClose, onCorrect, saveFailed }: {
+  externalPending, onClose, onCorrect, saveFailed, parentOffset = 0, onWorking }: {
   title: string; plan: CoachPlan; onChange: (next: CoachPlan) => void; onSave: () => void; scroll: CoachScroll;
   quests?: Quest[]; timerQuestId?: number | null; readOnly?: boolean; disabled?: boolean; dirty?: boolean; onClose?: () => void;
-  externalPending?: boolean; onCorrect?: () => void; saveFailed?: string | null;
+  parentOffset?: number; onWorking?: (working: boolean) => void; externalPending?: boolean; onCorrect?: () => void; saveFailed?: string | null;
 }) {
   const connection = useCoachConnection();
   const { reducedMotion } = useLifeBank();
@@ -55,7 +55,7 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
   const goTo = useRef<number | null>(null);
   const wrapper = useRef(0);
 
-  useEffect(() => () => active.current?.abort(), []);
+  useEffect(() => () => { active.current?.abort(); onWorking?.(false); }, [onWorking]);
 
   const milestone = plan.milestones.find(item => item.id === selection.horizon);
   const step = milestone?.steps.find(item => item.id === selection.step);
@@ -122,6 +122,7 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
     const controller = new AbortController();
     active.current = controller;
     setPending(job.request.op);
+    onWorking?.(true);
     try {
       const value = await askCoach(connection, job.request, controller.signal);
       if (!controller.signal.aborted) job.apply(value);
@@ -134,6 +135,7 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
       if (active.current === controller) {
         active.current = null;
         setPending(undefined);
+        onWorking?.(false);
       }
     }
   }
@@ -142,14 +144,21 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
     active.current?.abort();
     active.current = null;
     setPending(undefined);
+    onWorking?.(false);
   }
 
-  function loadSteps(item: CoachMilestone) {
-    if (!editable || item.steps.length) return;
-    void generate({ request: { op: 'steps', context, milestone: item, blockedTitles: coachMissions(plan).map(item => item.title),
-      startDay: plan.milestones[plan.milestones.indexOf(item) - 1]?.date ?? plan.start, targetDay: item.date },
+  function loadSteps(item: CoachMilestone, note?: string) {
+    if (!editable || (!note && item.steps.length) || item.steps.length >= 5) return;
+    const { steps, ...card } = item;
+    void generate({ request: { op: 'steps', context, milestone: card, instruction: note, current: steps.length ? steps.map(({ title, description, doneWhen }) => ({ title, description, doneWhen })) : undefined,
+      blockedTitles: coachMissions(plan).map(item => item.title),
+      starter: item.id === 'week' && !item.steps.length, startDay: coachStageStart(plan, item.id, today), targetDay: item.date },
       apply: result => {
-        if ('steps' in result) onChange(attachCoachSteps(plan, item.id, result.steps, today));
+        if (!('steps' in result)) return;
+        const proposed = attachCoachSteps(plan, item.id, result.steps, today, !!note);
+        const next = validateCoachPlan(proposed, false);
+        if (note) setChange({ plan: next, label: '詳細ロードマップの追加案' });
+        else onChange(next);
       },
     });
   }
@@ -179,7 +188,7 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
   function writeMission(value: CoachMission) {
     if (!step || locked(value.id)) return;
     try {
-      const cleaned = { ...value, ...readCoachMission(value, plan.dailyMinutes, true) };
+      const cleaned = { ...value, ...readCoachMission(value, plan.dailyMinutes) };
       const next = adding ? [...step.missions, cleaned] : step.missions.map(item => item.id === value.id ? cleaned : item);
       onChange(replaceMissions(next));
       setSelection(current => ({ ...current, mission: cleaned.id }));
@@ -234,7 +243,7 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
   const row = mission && questByMission.get(mission.id);
   const canOpenQuest = row && (row.status === 'todo' || row.status === 'active') && row.questDate <= today && !readOnly;
 
-  return <View style={styles.root} onLayout={({ nativeEvent }) => { wrapper.current = nativeEvent.layout.y; setOffset(nativeEvent.layout.y); }}>
+  return <View style={styles.root} onLayout={({ nativeEvent }) => { wrapper.current = nativeEvent.layout.y + parentOffset; setOffset(nativeEvent.layout.y); }}>
     <View key={depth} style={styles.body} onLayout={restorePosition}>
       {!!depth && <Action label={depth === 1 ? '5段階のロードマップに戻る' : depth === 2 ? '到達点の詳細に戻る' : 'ミッション一覧に戻る'}
         kind="text" disabled={!!pending || !!change} onPress={() => {
@@ -296,7 +305,7 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
         <Text style={typography.strong}>最終ゴール　{plan.success}</Text>
         {plan.assumptions.map(item => <Text key={item} style={typography.small}>計画上の仮定　{item}</Text>)}
         <View onLayout={({ nativeEvent }) => setTimelineOffset(nativeEvent.layout.y)}>
-          <CoachTimeline milestones={plan.milestones} scroll={scroll} offset={offset + timelineOffset}
+          <CoachTimeline milestones={plan.milestones} scroll={scroll} offset={parentOffset + offset + timelineOffset}
             statuses={statuses} onOpen={item => { if (!controlsDisabled) openMilestone(item); }} />
         </View>
         <Text style={typography.small}>振り返り　{plan.review}</Text>
@@ -312,7 +321,7 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
         <Action label="再試行する" onPress={() => { void generate(retry); }} />
         <Action label="AI接続を設定" kind="text" onPress={() => setSettings(value => !value)} />
       </View>}
-      {settings && !externalPending && <CoachConnectionFields disabled={!!pending} />}
+      {settings && !externalPending && <CoachConnectionFields disabled={!!pending} onConnect={retry ? () => { void generate(retry); } : undefined} />}
       {editable && !draft && !change && (!mission || !locked(mission.id)) &&
         <Action label={revision ? '修正依頼を閉じる' : 'AIに修正を頼む'} kind="text" disabled={controlsDisabled}
           onPress={() => { setRevision(value => !value); setInstruction(''); setRevisionDeadline(plan.deadline); setRevisionMinutes(String(plan.dailyMinutes)); }} />}
@@ -330,6 +339,9 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
           {['もっとやさしく', '短い作業にする', '実践の練習を増やす', '学習プロンプトを改善'].map(note =>
             <Action key={note} label={note} kind="text" onPress={() => revise(note)} disabled={controlsDisabled} />)}
         </View>}
+        {milestone && !step && milestone.steps.length > 0 && milestone.steps.length < 5 &&
+          <Action label="詳細ステップの追加案を作る" onPress={() => loadSteps(milestone, instruction.trim())}
+            disabled={controlsDisabled || !instruction.trim()} />}
         <Action label="変更案を作る" onPress={() => revise()} disabled={controlsDisabled || !instruction.trim()} />
       </View>}
       {change && <View style={styles.card}>
@@ -340,7 +352,8 @@ export function GoalChatPlan({ title, plan, onChange, onSave, scroll, quests, ti
             <View key={item.id} style={styles.card}>
               <Text style={typography.strong}>{item.title} ・ {item.date}</Text>
               <Text style={typography.small}>{item.description}</Text>
-              {!!selection.step && item.steps.filter(step => step.id === selection.step).map(step =>
+              {item.steps.filter(step => step.id === selection.step
+                || (!!selection.horizon && !milestone?.steps.some(old => old.id === step.id))).map(step =>
                 <Text key={step.id} style={typography.body}>{step.title}　{step.description}</Text>)}
             </View>)}
         </>}

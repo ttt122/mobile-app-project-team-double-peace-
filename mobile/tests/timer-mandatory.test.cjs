@@ -126,5 +126,5 @@ test('v1 database migrates completion types without deleting existing account ro
     ['duration', 'instant', 'distance']);
   assert.equal((await db.getFirstAsync('SELECT name FROM profile')).name, 'legacy');
   assert.equal((await db.getFirstAsync('SELECT amount FROM transactions')).amount, 80);
-  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 6);
+  assert.equal((await db.getFirstAsync('PRAGMA user_version')).user_version, 7);
 });

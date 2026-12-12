@@ -19,6 +19,7 @@ import { corner, gap, palette, typography } from '@/life-bank/theme';
 import type { LifeBankService } from '@/services/life-bank';
 
 const loadFirstStep = (api: LifeBankService) => api.getFirstStep();
+const initialPendingLimit = 4;
 
 export default function QuestsScreen() {
   const { overview, demo } = useLifeBank();
@@ -26,6 +27,7 @@ export default function QuestsScreen() {
   const timer = useMissionTimer();
   const { quest: questParam, health: healthParam } = useLocalSearchParams<{ quest?: string; health?: string }>();
   const [showForm, setShowForm] = useState(false);
+  const [showAllPending, setShowAllPending] = useState(false);
   const [message, setMessage] = useState<ToastMessage | null>(null);
   const quests = overview?.quests ?? [];
   const pending = quests.filter(quest => quest.status === 'todo' || quest.status === 'active');
@@ -37,6 +39,8 @@ export default function QuestsScreen() {
   const recommendedId = firstStep?.kind === 'mission' ? firstStep.mission.id : undefined;
   const featured = demo ? pending[0] : pending.find(quest => quest.id === recommendedId);
   const orderedPending = featured ? [featured, ...pending.filter(quest => quest.id !== featured.id)] : pending;
+  const visiblePending = showAllPending ? orderedPending : orderedPending.slice(0, initialPendingLimit);
+  const extraPendingCount = Math.max(0, orderedPending.length - initialPendingLimit);
   const healthOpen = !demo && !!state && healthParam === '1';
   const selectedId = questParam ? Number(questParam) : undefined;
   const current = healthOpen ? undefined : quests.find(quest => quest.id === selectedId) ??
@@ -84,7 +88,12 @@ export default function QuestsScreen() {
             }} />
           </View>}
           {orderedPending.length > 0
-            ? <QuestList quests={orderedPending} featuredId={featured?.id} onSelect={quest => openNext(quest.id)} />
+            ? <>
+                <QuestList quests={visiblePending} featuredId={featured?.id} onSelect={quest => openNext(quest.id)} />
+                {extraPendingCount > 0 && <Action
+                  label={showAllPending ? '折りたたむ' : `さらに表示（残り${extraPendingCount}件）`}
+                  onPress={() => setShowAllPending(value => !value)} />}
+              </>
             : !activeMissingFromToday && (completed.length > 0
               ? <Empty title="今日のミッションは達成済みです" description="おつかれさま！次のミッションも追加できます。" icon="check" />
               : <Empty title="取り組むミッションがありません" description="目標を作ると、ここに今日のミッションが並びます。" icon="quests">

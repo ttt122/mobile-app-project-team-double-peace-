@@ -28,9 +28,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#FFFFFF",
-          "image": "./assets/images/life-bank-mark.png",
-          "imageWidth": 76
+          "backgroundColor": "#FFFFFF"
         }
       ],
       "expo-sqlite",
